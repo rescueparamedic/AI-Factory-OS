@@ -5,4 +5,6 @@
 - Five workers persist redacted messages, events, and results.
 - Runtime validation reuses Sprint Auto Runner and Approval Guardian.
 - QA revisions default to one and are capped at three.
+- A test that the Runtime saw fail starts a QA revision, whatever QA claims.
+- The verification label comes from execution evidence, never from a claim.
 - Generated sessions stay under ignored `data/runtime_sessions/`.

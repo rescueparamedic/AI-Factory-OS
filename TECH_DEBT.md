@@ -1,5 +1,18 @@
 # Technical Debt
 
+## AFDE-6.25 Truthful Session Results
+
+- `VERIFIED` says that a test passed after the last file change, not that the
+  test covers the request. QA chooses the test, and a sandbox script that only
+  prints text counts as one.
+- When a file write needs approval, the writes listed after it are not run, also
+  after the approval. The session records them as `NOT_RUN` and is not verified.
+  Running them belongs with resuming approved commands.
+- A command that needs approval during QA is neither offered for approval nor
+  run. The session is not verified, but it can still end as completed.
+- `factory-demo` prints the session status without the verification label, except
+  with `--json`.
+
 ## AFDE-6.24 Generated Code Execution Safety
 
 - Tests with real code that a live provider writes into the sandbox cannot run.
@@ -14,11 +27,6 @@
   `python controlled_execution/<file>.py` without reading the file. This affects
   the Sprint Auto Runner, whose steps come from a definition file, not from an
   AI worker.
-- `RealWorkerRuntime._run_revision` does not check for a denied action, unlike
-  the first run, so a denial during a QA revision can end the session as
-  completed. The session is also labelled `VERIFIED` as soon as one file changed
-  and one command ran, even when a requested test was denied. Resolve this
-  before enabling a live provider.
 - A workspace whose own pytest settings name `controlled_execution`, for example
   in `testpaths`, still loads generated files in a run over repository tests.
   This repository does not, and an AI worker cannot write those settings files
@@ -67,7 +75,8 @@ Other open items:
   denied. The Sprint Auto Runner's protected-branch check also misses
   `refs/heads/<branch>`.
 - The command parser follows POSIX quoting. A shell with other rules, such as
-  `cmd.exe` with single quotes, can split the same text differently.
+  `cmd.exe` with single quotes, can split the same text differently. PowerShell
+  also splits at Unicode spaces such as U+00A0, which Approval Guardian does not.
 - `PROTECTED_BRANCHES` lists `main` and `master` but not `develop`, and
   controlled execution stages files on any branch.
 - The credential rule judges names only. Backups such as `settings.json.bak` and

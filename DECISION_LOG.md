@@ -1,5 +1,21 @@
 # Decision Log
 
+## 2026-12-31 - AFDE-6.25 Truthful Session Results
+
+`AD-AFDE-6.25-001`, judging a session by observed results, approved by the
+Product Owner:
+
+- An observed test failure starts a QA revision. Correcting only the label was
+  rejected because a session with a failing test would still end as completed.
+  Ending the session at the first failure was rejected because the worker could
+  not repair its own mistake.
+- With a live provider, each such revision adds calls. They stay within the
+  existing limit of one revision by default.
+- The label is computed in one place from the ordered execution evidence. A
+  worker claim can make the result worse, never better.
+- A command that failed counts as settled only when the same command passes
+  later.
+
 ## 2026-12-30 - AFDE-6.24 Generated Code Execution Safety
 
 `AD-AFDE-6.24-001`, running AI-written files, approved by the Product Owner:

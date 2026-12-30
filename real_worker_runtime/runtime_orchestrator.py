@@ -8,7 +8,7 @@ from typing import Any
 
 from .errors import OrchestrationError, RevisionLimitExceeded
 from .errors import InvalidRoleResult, RoleExecutionError
-from .execution_truth import claimed_qa_failures
+from .execution_truth import qa_failures
 from .models import WorkerState
 from .role_execution import (
     RoleExecutionRequest, RoleExecutionResult, RoleExecutionState, RuntimeRole,
@@ -375,7 +375,7 @@ class RuntimeOrchestrator:
             )
             expected = (
                 "development_worker"
-                if claimed_qa_failures(result.output) or raw_failed
+                if qa_failures(result.output) or raw_failed
                 else "documentation_worker"
             )
             return {expected}

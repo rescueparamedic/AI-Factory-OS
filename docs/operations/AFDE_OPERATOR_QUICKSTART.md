@@ -64,6 +64,13 @@ python -m afde.cli operator-reject --session-id RWS-YYYYMMDD-HHMMSS-XXXXXX --app
 
 A rejected workflow remains blocked and does not modify the target file.
 
+## Reading the result
+
+`Status: completed` means that every step ran. The `Summary` line says whether
+the result is verified and why, and `Evidence` lists every action that was run,
+denied, or left out. Verified means that a test passed after the last file
+change and nothing failed. It does not prove that the test covers the request.
+
 ## Dashboard and history inspection
 
 Completed and failed results print these inspection hints with the actual

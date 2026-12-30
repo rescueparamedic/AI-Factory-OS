@@ -1,5 +1,20 @@
 # Sprint AFDE-2 Changelog
 
+## AFDE-6.25 Truthful Session Results (Unreleased)
+
+- Fixed a session being labelled `VERIFIED` as soon as one file changed and one
+  command ran, even when a test failed, was denied, was skipped, never ran, or
+  ran before the last file change.
+- Fixed QA acceptance following only the claim of the QA worker. A test that the
+  Runtime saw fail now starts a revision and counts against the revision limit.
+- Fixed a denied action during a QA revision ending the session as completed.
+- Fixed file writes listed after one that needs approval disappearing without a
+  record. They are still not run, but they are now recorded as `NOT_RUN`.
+- Fixed the operator commands never showing execution evidence and describing
+  every completed session the same way.
+- Changed `verified_test_executions` to list only pytest and sandbox script runs.
+  Other commands stay in the execution evidence.
+
 ## AFDE-6.24 Generated Code Execution Safety (Unreleased)
 
 - Fixed controlled execution running AI-written files without approval. pytest

@@ -7,7 +7,7 @@ from enum import Enum
 from typing import Any, Mapping
 
 from .errors import InvalidRoleResult, RoleExecutionError
-from .execution_truth import claimed_qa_failures
+from .execution_truth import qa_failures
 from .models import WorkerDefinition, WorkerResult, WorkerState
 from .runtime_lifecycle import safe_message
 from .worker_context import WorkerContext
@@ -203,6 +203,9 @@ class RoleExecutor:
                 exception_type="WorkerExecutionError",
             )
         self._validate_output(request.role, worker_result.output, context)
+        if request.role is RuntimeRole.QA:
+            # Only the Runtime records executions, so a worker cannot supply them.
+            worker_result.output.pop("verified_test_executions", None)
         return _RESULT_TYPES[request.role](
             task_id=request.task_id, role=request.role,
             worker_id=request.worker_id, state=RoleExecutionState.COMPLETED,
@@ -233,7 +236,7 @@ class RoleExecutor:
             if not required.issubset(context.prior_worker_artifacts):
                 raise RoleExecutionError("Documentation requires Planner, Developer, and QA evidence")
             qa_output = context.prior_worker_artifacts["qa_worker"]
-            if claimed_qa_failures(qa_output):
+            if qa_failures(qa_output):
                 raise RoleExecutionError("Documentation cannot run before QA passes")
 
     @staticmethod

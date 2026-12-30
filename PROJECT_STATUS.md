@@ -1,17 +1,36 @@
 # AI Factory OS Project Status
 
-## AFDE-6.24 Generated Code Execution Safety
+## AFDE-6.25 Truthful Session Results
 
 - Status: `IN REVIEW`. Not merged.
+- A session is labelled `VERIFIED` only when a test passed after the last file
+  change, no command is left failing, and no action was denied or left out. The
+  reason is stored next to the label.
+- A test that the Runtime saw fail starts a QA revision even when QA claims that
+  everything passed. A test that still fails at the revision limit ends the
+  session as failed.
+- A denied action during a QA revision ends the session as blocked, as in the
+  first run.
+- The operator commands and `final_report.md` show the label, its reason, and
+  every observed action.
+- `VERIFIED` does not prove that the test covers the request. The label of an
+  already finished session is not changed.
+- No new Capability, no breaking public contract change, and no schema change.
+  `execution_verification` gains the optional field `reason`, and pytest
+  evidence gains `tests_passed`.
+
+## AFDE-6.24 Generated Code Execution Safety
+
+- Status: `COMPLETE / MERGED` through PR #76 with merge commit
+  `31cf47045bdacdcbec52971d0fa106428645f044`.
 - Controlled execution no longer runs a sandbox file with pytest or Python
   unless every Python file in the sandbox is limited to literal values. New
   sandbox files are still written automatically.
 - A pytest run over repository tests skips the sandbox.
 - Commands run by controlled execution no longer receive `OPENAI_API_KEY`.
 - Tests that a live provider writes with real code cannot run for now. The
-  request is denied and the test is never listed as verified. The session ends as
-  blocked, except during a QA revision, where it can still end as completed. Its
-  verification label can read `VERIFIED` when another command ran.
+  request is denied, the test is never listed as verified, and the session ends
+  as blocked.
 - No new Capability, no breaking public contract change, and no schema change.
   Command evidence gains the optional field `added_arguments`.
 
@@ -824,16 +843,16 @@
 | 항목 | 내용 |
 |---|---|
 | Version | v1.0.0 |
-| Latest completed Sprint | AFDE-6.23 Governance Synchronization |
-| Current Sprint | AFDE-6.24 Generated Code Execution Safety |
+| Latest completed Sprint | AFDE-6.24 Generated Code Execution Safety |
+| Current Sprint | AFDE-6.25 Truthful Session Results |
 | Latest completed Capability | `CAP-PRODUCTIONADAPTERRUNTIMEEVENTSTREAM-0001` (`implemented`, `M3`) |
 | Registered Capabilities | 24 |
-| Current Baseline | `e27038366e0428bf0f72e655a85100815dd025a9` |
-| Current Scope | Execution of AI-written files in controlled execution; no new Capability |
+| Current Baseline | `31cf47045bdacdcbec52971d0fa106428645f044` |
+| Current Scope | Session status and verification label from observed evidence; no new Capability |
 
 ## 현재 진행
 
-- Complete the high-grade reviews of AFDE-6.24 and wait for the Product Owner's
+- Complete the high-grade reviews of AFDE-6.25 and wait for the Product Owner's
   merge approval.
-- Next candidate: the remaining executor safety gaps in `TECH_DEBT.md`. It needs
-  its own approval.
+- Next candidate: showing the new file content in the approval summary, as
+  listed in `TECH_DEBT.md`. It needs its own approval.

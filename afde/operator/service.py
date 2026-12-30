@@ -9,6 +9,7 @@ from real_worker_runtime import RealWorkerRuntime, RuntimeDashboard, RuntimeHist
 from real_worker_runtime.errors import (
     ProviderConfigurationError, RuntimeErrorBase, RuntimeSessionError,
 )
+from real_worker_runtime.execution_truth import VERIFIED, describe_evidence
 
 from .errors import (
     OperatorExecutionFailed, OperatorInputError, OperatorNotFound,
@@ -246,12 +247,25 @@ def _summary(status: str, session: Mapping[str, Any]) -> str:
     if status == "waiting_approval":
         return "Controlled file write is waiting for exact operator approval."
     if status == "completed":
-        return "Operator workflow completed with persisted Runtime evidence."
+        label, reason = _verification(session)
+        if not reason:
+            return f"Operator workflow completed before reasons were recorded, as {label}."
+        outcome = "verified" if label == VERIFIED else "not verified"
+        return redact_command(f"Operator workflow completed, {outcome}. {reason}")
     if status == "blocked":
         return "Operator workflow is blocked; inspect status and history evidence."
     if status == "failed":
         return redact_command(str(session.get("error") or "Operator workflow failed."))
     return redact_command(str(session.get("current_activity") or "Operator workflow is running."))
+
+
+def _verification(session: Mapping[str, Any]) -> tuple[str, str]:
+    value = session.get("execution_verification")
+    value = value if isinstance(value, Mapping) else {}
+    return (
+        str(value.get("status") or "NOT_VERIFIED"),
+        str(value.get("reason") or ""),
+    )
 
 
 def _evidence(session: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -264,12 +278,17 @@ def _evidence(session: Mapping[str, Any]) -> list[dict[str, Any]]:
             })
     verification = session.get("execution_verification")
     if isinstance(verification, Mapping):
+        if verification.get("reason"):
+            values.append({
+                "type": "execution_verification",
+                "reference": redact_command(": ".join(_verification(session))),
+            })
         for path in verification.get("verified_changed_files", []):
             values.append({"type": "verified_changed_file", "reference": str(path)})
-        for item in verification.get("execution_evidence", []):
-            if isinstance(item, Mapping) and item.get("request_id"):
+        for item in verification.get("evidence", []):
+            if isinstance(item, Mapping):
                 values.append({
                     "type": "execution_evidence",
-                    "reference": str(item["request_id"]),
+                    "reference": redact_command(describe_evidence(item)),
                 })
     return values
