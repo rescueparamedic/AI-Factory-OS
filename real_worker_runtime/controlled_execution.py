@@ -18,6 +18,7 @@ from approval_guardian import (
     ApprovalDecision, ApprovalGuardian, ApprovalRequest, ApprovalResult,
 )
 from approval_guardian.audit import command_fingerprint, redact_command
+from approval_guardian.context import is_work_branch
 
 
 SAFE_EXECUTION_DIR = "controlled_execution"
@@ -171,17 +172,17 @@ class ControlledExecutionPolicy:
             return PolicyResult("AUTO_APPROVE", "SAFE_GIT_INSPECTION", "Allowlisted read-only Git inspection.", safe_repr)
         if len(argv) >= 4 and lowered[:3] == ("git", "add", "--"):
             if all(_safe_git_path(item, self.root) for item in argv[3:]):
-                return PolicyResult("AUTO_APPROVE", "SAFE_GIT_ADD", "Explicit workspace-contained paths may be staged on a feature branch.", safe_repr)
+                return PolicyResult("AUTO_APPROVE", "SAFE_GIT_ADD", "Explicit workspace-contained paths may be staged on a work branch.", safe_repr)
             return PolicyResult("DENY", "UNSAFE_GIT_PATH", "Git staging paths must be explicit and workspace-contained.", safe_repr)
         branch = _git_branch(self.root)
         if len(argv) == 4 and lowered[:3] == ("git", "commit", "-m"):
-            if branch.startswith("feature/") and "\n" not in argv[3]:
-                return PolicyResult("AUTO_APPROVE", "SAFE_FEATURE_COMMIT", "Bounded commit on the current feature branch.", safe_repr)
-            return PolicyResult("DENY", "PROTECTED_OR_INVALID_COMMIT", "Commits require the current feature branch and one message.", safe_repr)
+            if is_work_branch(branch) and "\n" not in argv[3]:
+                return PolicyResult("AUTO_APPROVE", "SAFE_FEATURE_COMMIT", "Bounded commit on the current work branch.", safe_repr)
+            return PolicyResult("DENY", "PROTECTED_OR_INVALID_COMMIT", "Commits require the current work branch and one message.", safe_repr)
         if len(argv) == 4 and lowered[:3] == ("git", "push", "origin"):
-            if branch.startswith("feature/") and argv[3] == branch:
-                return PolicyResult("AUTO_APPROVE", "SAFE_FEATURE_PUSH", "Exact current feature branch push is allowlisted.", safe_repr)
-            return PolicyResult("DENY", "PROTECTED_OR_MISMATCHED_PUSH", "Push must target the exact current feature branch.", safe_repr)
+            if is_work_branch(branch) and argv[3] == branch:
+                return PolicyResult("ASK_USER", "WORK_BRANCH_PUSH", "Publishing the exact current work branch requires approval.", safe_repr)
+            return PolicyResult("DENY", "PROTECTED_OR_MISMATCHED_PUSH", "Push must target the exact current work branch.", safe_repr)
         if len(argv) >= 3 and lowered[:3] == ("python", "-m", "pytest"):
             if all(_safe_pytest_arg(item, self.root) for item in argv[3:]):
                 return PolicyResult("AUTO_APPROVE", "SAFE_PYTEST", "Allowlisted bounded pytest command.", safe_repr)

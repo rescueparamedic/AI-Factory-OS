@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 
 from .command_parser import ParsedCommand, contains_obfuscation
-from .context import EvaluationContext, PROTECTED_BRANCHES, is_feature_branch, path_is_inside_repository
+from .context import EvaluationContext, PROTECTED_BRANCHES, is_work_branch, path_is_inside_repository
 from .models import ApprovalDecision
 
 
@@ -87,22 +87,20 @@ def _ask_rule(tokens: tuple[str, ...], text: str, context: EvaluationContext) ->
         target = _git_push_target(tokens)
         if target in PROTECTED_BRANCHES:
             return _match(ASK, "high", "AGV2-A001", "Pushing a protected branch requires user approval.")
-        if target and target.startswith("feature/") and is_feature_branch(context.branch):
-            return None
-        return _match(ASK, "medium", "AGV2-A001", "Push target or branch context is not a verified feature workflow.")
+        return _match(ASK, "medium", "AGV2-A001", "Publishing commits to a remote requires user approval.")
     if _starts(tokens, "git", "merge"):
         return _match(ASK, "high" if context.branch in PROTECTED_BRANCHES else "medium", "AGV2-A001", "Merge operations require user approval.")
     if _starts(tokens, "git", "checkout") or _starts(tokens, "git", "switch"):
-        if _creates_feature_branch(tokens):
+        if _creates_work_branch(tokens):
             return None
-        return _match(ASK, "medium", "AGV2-A001", "Branch checkout outside a new feature branch requires approval.")
+        return _match(ASK, "medium", "AGV2-A001", "Branch checkout outside a new work branch requires approval.")
     if _starts(tokens, "git", "add"):
         paths = [token for token in tokens[2:] if not token.startswith("-")]
         if _safe_staging_paths(paths, context):
             return None
         return _match(ASK, "medium", "AGV2-A004", "Broad or unverifiable staging requires user approval.")
     if _starts(tokens, "git", "commit"):
-        return None if is_feature_branch(context.branch) else _match(ASK, "medium", "AGV2-A001", "Commits are auto-approved only on feature branches.")
+        return None if is_work_branch(context.branch) else _match(ASK, "medium", "AGV2-A001", "Commits are auto-approved only on work branches.")
     if _starts(tokens, "git", "fetch"):
         return None
     if _starts(tokens, "git", "pull"):
@@ -128,7 +126,7 @@ def _safe_rule(tokens: tuple[str, ...], context: EvaluationContext) -> RuleMatch
     if _starts(tokens, "python", "-m", "afde.cli") and len(tokens) >= 4 and tokens[3] in {"env-check", "providers", "run-mock"}:
         return _match(ALLOW, "low", "AGV2-S002", "Approved AFDE validation command is safe.")
     if _safe_git_mutation(tokens, context):
-        return _match(ALLOW, "low", "AGV2-S003", "Verified feature-branch Git workflow is safe.")
+        return _match(ALLOW, "low", "AGV2-S003", "Verified local work-branch Git workflow is safe.")
     return None
 
 
@@ -163,16 +161,13 @@ def _path_inside(path: Path, root: Path) -> bool:
 
 
 def _safe_git_mutation(tokens: tuple[str, ...], context: EvaluationContext) -> bool:
-    if _creates_feature_branch(tokens) or _starts(tokens, "git", "fetch"):
+    if _creates_work_branch(tokens) or _starts(tokens, "git", "fetch"):
         return True
     if _starts(tokens, "git", "commit"):
-        return is_feature_branch(context.branch)
+        return is_work_branch(context.branch)
     if _starts(tokens, "git", "add"):
         paths = [token for token in tokens[2:] if not token.startswith("-")]
         return _safe_staging_paths(paths, context)
-    if _starts(tokens, "git", "push"):
-        target = _git_push_target(tokens)
-        return bool(target and target.startswith("feature/") and is_feature_branch(context.branch))
     return False
 
 
@@ -206,11 +201,11 @@ def _is_write_or_git_mutation(tokens: tuple[str, ...]) -> bool:
     return bool(tokens and tokens[0] in {"rm", "rmdir", "remove-item", "mv", "move-item", "cp", "copy-item"})
 
 
-def _creates_feature_branch(tokens: tuple[str, ...]) -> bool:
+def _creates_work_branch(tokens: tuple[str, ...]) -> bool:
     if _starts(tokens, "git", "switch", "-c") and len(tokens) > 3:
-        return tokens[3].startswith("feature/")
+        return is_work_branch(tokens[3])
     if _starts(tokens, "git", "checkout", "-b") and len(tokens) > 3:
-        return tokens[3].startswith("feature/")
+        return is_work_branch(tokens[3])
     return False
 
 

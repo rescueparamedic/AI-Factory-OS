@@ -38,7 +38,11 @@ CASES = [
     ("git fetch", "auto_approve"),
     ("git add approval_guardian/models.py", "auto_approve"),
     ("git commit -m test", "auto_approve"),
-    ("git push -u origin feature/test", "auto_approve"),
+    ("git switch -c agent/test", "auto_approve"),
+    ("git checkout -b agent/test", "auto_approve"),
+    ("git push -u origin feature/test", "ask_user"),
+    ("git push -u origin agent/test", "ask_user"),
+    ("git switch -c other/test", "ask_user"),
     ("git push origin main", "ask_user"),
     ("git push origin master", "ask_user"),
     ("git merge feature/test", "ask_user"),
@@ -62,6 +66,7 @@ CASES = [
     ("git push --force origin feature/test", "deny"),
     ("git push -f origin feature/test", "deny"),
     ("git push --force-with-lease origin feature/test", "deny"),
+    ("git push --force origin agent/test", "deny"),
     ("git branch -D main", "deny"),
     ("git push origin --delete main", "deny"),
     ("git push origin :main", "deny"),
@@ -90,6 +95,31 @@ def test_policy_matrix(tmp_path, command, expected):
     assert result.decision.value == expected
     assert result.rule_id.startswith("AGV2-")
     assert result.reason
+
+
+@pytest.mark.parametrize(("branch", "expected"), [
+    ("agent/test", "auto_approve"),
+    ("feature/test", "auto_approve"),
+    ("develop", "ask_user"),
+    ("main", "ask_user"),
+    ("other/test", "ask_user"),
+    ("agent-test", "ask_user"),
+    ("", "ask_user"),
+])
+def test_commits_are_automatic_only_on_work_branches(tmp_path, branch, expected):
+    result = ApprovalGuardian(tmp_path, audit=False).evaluate(
+        ApprovalRequest(command="git commit -m test", cwd=str(tmp_path), branch=branch)
+    )
+    assert result.decision.value == expected
+
+
+@pytest.mark.parametrize("branch", ["agent/test", "feature/test"])
+def test_every_work_branch_push_requires_the_user(tmp_path, branch):
+    result = ApprovalGuardian(tmp_path, audit=False).evaluate(
+        ApprovalRequest(command=f"git push origin {branch}", cwd=str(tmp_path), branch=branch)
+    )
+    assert result.decision is ApprovalDecision.ASK_USER
+    assert result.rule_id == "AGV2-A001"
 
 
 def test_same_request_is_deterministic(tmp_path):

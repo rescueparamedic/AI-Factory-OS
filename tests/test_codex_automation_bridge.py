@@ -182,31 +182,51 @@ def test_command_test_and_git_adapters_use_controlled_executor(tmp_path):
     assert calls[0][0] and calls[2] == ["git", "status", "--short"]
 
 
-def test_git_mutations_are_exact_feature_branch_operations(tmp_path, monkeypatch):
+@pytest.mark.parametrize("branch", ["agent/bridge", "feature/bridge"])
+def test_git_mutations_are_exact_work_branch_operations(tmp_path, monkeypatch, branch):
     monkeypatch.setattr(
-        "real_worker_runtime.controlled_execution._git_branch", lambda root: "feature/bridge",
+        "real_worker_runtime.controlled_execution._git_branch", lambda root: branch,
     )
     calls = []
     def runner(argv, **kwargs):
         calls.append(argv)
         return SimpleNamespace(returncode=0, stdout="ok\n", stderr="")
     bridge = CodexAutomationBridge(tmp_path, ControlledExecutor(tmp_path, runner=runner))
-    git_context = context(tmp_path, branch="feature/bridge")
+    git_context = context(tmp_path, branch=branch)
     operations = [
-        action(tmp_path, "GIT_ADD", action_id="TA-add", branch="feature/bridge", target="paths", arguments={"paths": ["safe.txt"]}),
-        action(tmp_path, "GIT_COMMIT", action_id="TA-commit", branch="feature/bridge", target="repository", arguments={"message": "feat: safe"}),
-        action(tmp_path, "GIT_PUSH_FEATURE", action_id="TA-push", branch="feature/bridge", target="feature/bridge", arguments={}),
+        action(tmp_path, "GIT_ADD", action_id="TA-add", branch=branch, target="paths", arguments={"paths": ["safe.txt"]}),
+        action(tmp_path, "GIT_COMMIT", action_id="TA-commit", branch=branch, target="repository", arguments={"message": "feat: safe"}),
+        action(tmp_path, "GIT_PUSH_FEATURE", action_id="TA-push", branch=branch, target=branch, arguments={}),
     ]
-    assert [bridge.execute(item, git_context).status for item in operations] == ["SUCCEEDED"] * 3
+    assert [bridge.execute(item, git_context).status for item in operations] == [
+        "SUCCEEDED", "SUCCEEDED", "WAITING_APPROVAL",
+    ]
     assert calls == [
         ["git", "add", "--", "safe.txt"],
         ["git", "commit", "-m", "feat: safe"],
-        ["git", "push", "origin", "feature/bridge"],
     ]
-    broad = action(tmp_path, "GIT_ADD", action_id="TA-broad", branch="feature/bridge", target="paths", arguments={"paths": ["."]})
-    protected = action(tmp_path, "GIT_PUSH_FEATURE", action_id="TA-protected", branch="feature/bridge", target="develop", arguments={})
+    broad = action(tmp_path, "GIT_ADD", action_id="TA-broad", branch=branch, target="paths", arguments={"paths": ["."]})
+    protected = action(tmp_path, "GIT_PUSH_FEATURE", action_id="TA-protected", branch=branch, target="develop", arguments={})
     assert bridge.execute(broad, git_context).status == "DENIED"
     assert bridge.execute(protected, git_context).status == "DENIED"
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("branch", ["develop", "main", "other/bridge"])
+def test_commits_and_pushes_outside_work_branches_are_denied(tmp_path, monkeypatch, branch):
+    monkeypatch.setattr(
+        "real_worker_runtime.controlled_execution._git_branch", lambda root: branch,
+    )
+    calls = []
+    bridge = CodexAutomationBridge(tmp_path, ControlledExecutor(
+        tmp_path, runner=lambda argv, **kwargs: calls.append(argv),
+    ))
+    git_context = context(tmp_path, branch=branch)
+    commit = action(tmp_path, "GIT_COMMIT", action_id="TA-commit", branch=branch, target="repository", arguments={"message": "feat: unsafe"})
+    push = action(tmp_path, "GIT_PUSH_FEATURE", action_id="TA-push", branch=branch, target=branch, arguments={})
+    assert bridge.execute(commit, git_context).status == "DENIED"
+    assert bridge.execute(push, git_context).status == "DENIED"
+    assert calls == []
 
 
 def test_test_adapter_rejects_non_pytest_command(tmp_path):
