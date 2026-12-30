@@ -15,12 +15,19 @@
   the Sprint Auto Runner, whose steps come from a definition file, not from an
   AI worker.
 - `RealWorkerRuntime._run_revision` does not check for a denied action, unlike
-  the first run. A denial during a QA revision therefore ends the session as
-  completed with `NOT_VERIFIED` instead of blocked.
+  the first run, so a denial during a QA revision can end the session as
+  completed. The session is also labelled `VERIFIED` as soon as one file changed
+  and one command ran, even when a requested test was denied. Resolve this
+  before enabling a live provider.
 - A workspace whose own pytest settings name `controlled_execution`, for example
   in `testpaths`, still loads generated files in a run over repository tests.
   This repository does not, and an AI worker cannot write those settings files
-  without approval.
+  without approval. The same applies to an existing folder link between the
+  sandbox and the repository tests. An AI worker cannot create links.
+- `git add` paths are checked as file names, but Git reads them as patterns, so
+  `:(top)*`, `./`, or `*.txt` stages more files than the check saw. When the
+  workspace is a subfolder of a larger repository, that includes files outside
+  the workspace.
 - Controlled execution removes only `OPENAI_API_KEY` from the environment of its
   commands. Other credentials set as environment variables are still passed on.
 

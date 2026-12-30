@@ -149,7 +149,8 @@ def _safe_controlled_file_write(tokens: tuple[str, ...], context: EvaluationCont
 def _safe_controlled_python(tokens: tuple[str, ...], context: EvaluationContext) -> bool:
     if len(tokens) != 2 or tokens[0] != "python" or not tokens[1].lower().endswith(".py"):
         return False
-    if tokens[1].startswith("-"):
+    # A shell can remove a leading escape such as ^ or ` and uncover an option.
+    if not re.match(r"[\w.]", tokens[1]):
         return False
     candidate = Path(tokens[1])
     if candidate.is_absolute():

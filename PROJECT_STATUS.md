@@ -9,9 +9,9 @@
 - A pytest run over repository tests skips the sandbox.
 - Commands run by controlled execution no longer receive `OPENAI_API_KEY`.
 - Tests that a live provider writes with real code cannot run for now. The
-  request is denied and nothing is reported as verified. The session ends as
-  blocked, or as completed with `NOT_VERIFIED` when the denial happens during a
-  QA revision.
+  request is denied and the test is never listed as verified. The session ends as
+  blocked, except during a QA revision, where it can still end as completed. Its
+  verification label can read `VERIFIED` when another command ran.
 - No new Capability, no breaking public contract change, and no schema change.
   Command evidence gains the optional field `added_arguments`.
 

@@ -239,6 +239,27 @@ def test_an_option_cannot_pose_as_a_script_path(workspace, marker, option):
     assert guardian.decision is not ApprovalDecision.AUTO_APPROVE
 
 
+@pytest.mark.parametrize("argument", [
+    "^-cprint(7*6)#/../controlled_execution/show.py",
+    '"`-cprint(7*6)#/../controlled_execution/show.py"',
+    "^-Wignore/../controlled_execution/show.py",
+    "%OPTION%/../controlled_execution/show.py",
+], ids=["cmd escape", "PowerShell escape", "cmd escape without code", "cmd variable"])
+def test_guardian_does_not_approve_an_option_that_a_shell_uncovers(workspace, argument):
+    (workspace / SANDBOX).mkdir()
+    (workspace / SANDBOX / "show.py").write_text('print("x")\n')
+    guardian = ApprovalGuardian(workspace)
+
+    def decide(path):
+        return guardian.evaluate(
+            ApprovalRequest(command=f"python {path}", cwd=str(workspace))
+        ).decision
+
+    assert decide(argument) is not ApprovalDecision.AUTO_APPROVE
+    assert decide(f"{SANDBOX}/show.py") is ApprovalDecision.AUTO_APPROVE
+    assert decide(f"./{SANDBOX}/show.py") is ApprovalDecision.AUTO_APPROVE
+
+
 def test_python_receives_the_checked_script_path(workspace):
     received = []
 
