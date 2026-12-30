@@ -9,6 +9,7 @@ from time import monotonic
 from typing import Any
 
 from approval_guardian import ApprovalDecision, ApprovalGuardian, ApprovalRequest
+from approval_guardian.credential_files import is_credential_like
 
 from .controlled_execution import (
     ActionType, ControlledExecutor, ExecutionRequest, RuntimeApprovalContext,
@@ -42,7 +43,7 @@ class FileToolAdapter:
         target = (self.root / candidate).resolve() if not candidate.is_absolute() else candidate.resolve()
         if candidate.is_absolute() or not _inside(target, self.root) or ".git" in {p.lower() for p in target.relative_to(self.root).parts}:
             return {"status": "DENIED", "reason": "file read target is outside the governed workspace"}
-        if target.name.lower() in {".env", "credentials.json", "id_rsa", "id_ed25519"} or target.suffix.lower() in {".pem", ".key", ".pfx", ".p12"}:
+        if is_credential_like(target):
             return {"status": "DENIED", "reason": "credential-like files cannot be read"}
         if not target.is_file() or target.stat().st_size > 65536:
             return {"status": "DENIED", "reason": "file is missing or exceeds the 64 KiB read bound"}

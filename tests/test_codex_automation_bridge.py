@@ -5,6 +5,7 @@ import json
 import pytest
 
 from real_worker_runtime import CodexAutomationBridge, RealWorkerRuntime
+from real_worker_runtime.automation_bridge import FileToolAdapter
 from real_worker_runtime.controlled_execution import (
     ControlledExecutor, RuntimeApprovalContext,
 )
@@ -112,6 +113,49 @@ def test_file_read_is_guarded_bounded_and_evidenced(tmp_path):
     assert result.status == "SUCCEEDED"
     assert result.evidence["content"] == "hello\n"
     assert result.evidence["content_sha256"]
+
+
+@pytest.mark.parametrize("target", [
+    ".env", ".env.local", ".env.production", ".ENV.Local", "prod.env",
+    "config/.env.local", "settings.json", "settings.local.json", "auth.json",
+    ".npmrc", "id_ecdsa", "client_secret_123.json", "openai_api_key.txt",
+])
+def test_file_adapter_denies_credential_like_variants(tmp_path, target):
+    credential = tmp_path / target
+    credential.parent.mkdir(parents=True, exist_ok=True)
+    credential.write_text("TOP-SECRET-CONTENT")
+    value = ToolAction.from_value(
+        action(tmp_path, "FILE_READ", target=target, arguments={})
+    )
+    evidence = FileToolAdapter(tmp_path.resolve()).read(value)
+    assert evidence == {
+        "status": "DENIED", "reason": "credential-like files cannot be read",
+    }
+
+
+@pytest.mark.parametrize("target", [".env.local", "settings.json"])
+def test_bridge_never_returns_or_persists_credential_file_content(tmp_path, target):
+    (tmp_path / target).write_text('{"gemini_api_key": "TOP-SECRET-CONTENT"}')
+    result = CodexAutomationBridge(tmp_path).execute(
+        action(tmp_path, "FILE_READ", target=target, arguments={}), context(tmp_path),
+    )
+    assert result.status == "DENIED"
+    assert "TOP-SECRET-CONTENT" not in json.dumps(result.to_dict())
+    evidence = tmp_path / "data" / "tool_action_evidence"
+    assert all(
+        "TOP-SECRET-CONTENT" not in path.read_text(encoding="utf-8")
+        for path in evidence.iterdir()
+    )
+
+
+@pytest.mark.parametrize("target", ["credential_projection.py", "tokenizer.json"])
+def test_file_adapter_still_reads_ordinary_files_with_similar_names(tmp_path, target):
+    (tmp_path / target).write_text("ordinary\n")
+    result = CodexAutomationBridge(tmp_path).execute(
+        action(tmp_path, "FILE_READ", target=target, arguments={}), context(tmp_path),
+    )
+    assert result.status == "SUCCEEDED"
+    assert result.evidence["content"] == "ordinary\n"
 
 
 def test_command_test_and_git_adapters_use_controlled_executor(tmp_path):

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 import re
 
+from approval_guardian.credential_files import is_credential_like
 from real_worker_runtime.tool_actions import (
     ToolAction,
     ToolActionType,
@@ -31,23 +32,6 @@ _ALLOWED_PLAN_ACTION_TYPES = frozenset({
     ToolActionType.FILE_READ,
     ToolActionType.GIT_STATUS,
     ToolActionType.GIT_DIFF,
-})
-# ProviderManager reads Gemini and Claude API keys from settings.json.
-_CREDENTIAL_NAMES = frozenset({
-    ".git-credentials", ".netrc", ".npmrc", ".pypirc", "_netrc", "auth.json",
-    "credentials.json", "id_dsa", "id_ecdsa", "id_ed25519", "id_rsa",
-    "settings.json", "settings.local.json", "token.json",
-})
-_CREDENTIAL_SUFFIXES = frozenset({
-    ".env", ".jks", ".key", ".keystore", ".p12", ".pem", ".pfx", ".ppk",
-})
-_CREDENTIAL_MARKERS = (
-    "api-key", "api_key", "apikey", "credential", "password", "private-key",
-    "private_key", "secret",
-)
-# Source and documentation may be named after credentials without holding them.
-_SOURCE_SUFFIXES = frozenset({
-    ".js", ".jsx", ".md", ".ps1", ".py", ".pyi", ".rst", ".ts", ".tsx",
 })
 _ACTION_ID_PATTERN = re.compile(r"PROD-ACTION-[A-Za-z0-9._-]+")
 _TASK_ID_PATTERN = re.compile(r"TASK-PRODACTION-[A-Za-z0-9._-]+")
@@ -293,7 +277,7 @@ def _validate_file_read_target(workspace: Path, raw: object) -> str:
         raise UnsafeProductionFileReadTargetError(
             "FILE_READ cannot target Git metadata"
         )
-    if _is_credential_like(target):
+    if is_credential_like(target):
         raise UnsafeProductionFileReadTargetError(
             "FILE_READ cannot target credential-like files"
         )
@@ -308,22 +292,6 @@ def _validate_file_read_target(workspace: Path, raw: object) -> str:
             "FILE_READ target must be a regular file within the 64 KiB bound"
         )
     return relative.as_posix()
-
-
-def _is_credential_like(target: Path) -> bool:
-    """Classify by name only, denying every .env variant including templates."""
-
-    name = target.name.lower()
-    suffix = target.suffix.lower()
-    return (
-        name.startswith(".env")
-        or name in _CREDENTIAL_NAMES
-        or suffix in _CREDENTIAL_SUFFIXES
-        or (
-            suffix not in _SOURCE_SUFFIXES
-            and any(marker in name for marker in _CREDENTIAL_MARKERS)
-        )
-    )
 
 
 class _ImmutableDict(dict):
