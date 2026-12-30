@@ -251,7 +251,7 @@ def _summary(status: str, session: Mapping[str, Any]) -> str:
         if not reason:
             return f"Operator workflow completed before reasons were recorded, as {label}."
         outcome = "verified" if label == VERIFIED else "not verified"
-        return redact_command(f"Operator workflow completed, {outcome}. {reason}")
+        return f"Operator workflow completed, {outcome}. {reason}"
     if status == "blocked":
         return "Operator workflow is blocked; inspect status and history evidence."
     if status == "failed":
@@ -281,7 +281,7 @@ def _evidence(session: Mapping[str, Any]) -> list[dict[str, Any]]:
         if verification.get("reason"):
             values.append({
                 "type": "execution_verification",
-                "reference": redact_command(": ".join(_verification(session))),
+                "reference": ": ".join(_verification(session)),
             })
         for path in verification.get("verified_changed_files", []):
             values.append({"type": "verified_changed_file", "reference": str(path)})
@@ -289,6 +289,6 @@ def _evidence(session: Mapping[str, Any]) -> list[dict[str, Any]]:
             if isinstance(item, Mapping):
                 values.append({
                     "type": "execution_evidence",
-                    "reference": redact_command(describe_evidence(item)),
+                    "reference": describe_evidence(item),
                 })
     return values

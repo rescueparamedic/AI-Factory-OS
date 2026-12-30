@@ -204,8 +204,8 @@ class RoleExecutor:
             )
         self._validate_output(request.role, worker_result.output, context)
         if request.role is RuntimeRole.QA:
-            # Only the Runtime records executions, so a worker cannot supply them.
-            worker_result.output.pop("verified_test_executions", None)
+            # Only the Runtime records test runs, so a worker cannot supply them.
+            worker_result.output.pop("unresolved_test_failures", None)
         return _RESULT_TYPES[request.role](
             task_id=request.task_id, role=request.role,
             worker_id=request.worker_id, state=RoleExecutionState.COMPLETED,

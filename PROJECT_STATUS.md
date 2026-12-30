@@ -7,17 +7,18 @@
   change, no command is left failing, and no action was denied or left out. The
   reason is stored next to the label.
 - A test that the Runtime saw fail starts a QA revision even when QA claims that
-  everything passed. A test that still fails at the revision limit ends the
-  session as failed.
-- A denied action during a QA revision ends the session as blocked, as in the
-  first run.
+  everything passed. A test that still fails, or is not run again, at the
+  revision limit ends the session as failed.
+- A denied action by the Developer or QA ends the session as blocked, also
+  during a QA revision and when another action needs approval.
 - The operator commands and `final_report.md` show the label, its reason, and
   every observed action.
 - `VERIFIED` does not prove that the test covers the request. The label of an
   already finished session is not changed.
 - No new Capability, no breaking public contract change, and no schema change.
-  `execution_verification` gains the optional field `reason`, and pytest
-  evidence gains `tests_passed`.
+  `execution_verification` gains the optional field `reason`, pytest evidence
+  gains `tests_passed` and `tests_failed`, and the QA output gains
+  `unresolved_test_failures`.
 
 ## AFDE-6.24 Generated Code Execution Safety
 

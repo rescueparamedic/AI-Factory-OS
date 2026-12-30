@@ -5,13 +5,26 @@
 - `VERIFIED` says that a test passed after the last file change, not that the
   test covers the request. QA chooses the test, and a sandbox script that only
   prints text counts as one.
+- The label compares the number of passed tests, not their names. Skipping a
+  failed test while adding a new one to the same file is not noticed.
 - When a file write needs approval, the writes listed after it are not run, also
   after the approval. The session records them as `NOT_RUN` and is not verified.
-  Running them belongs with resuming approved commands.
+  Running them belongs with resuming approved commands. Structured actions differ:
+  each one is judged and run on its own, so later ones still run.
+- These cases leave a session completed but not verified: a repeated action ID, a
+  failure to write evidence after a command ran, a denied structured action by
+  the PM worker, and a failing test requested by the Documentation worker.
+- An approved write whose content equals the current file ends the session as
+  failed. Revisions start more often now, so this can appear more often.
+- A session that ends at a rejected or outdated approval has a recorded reason
+  but no `final_report.md`. The dashboard shows a blocked session as `Failed`.
 - A command that needs approval during QA is neither offered for approval nor
   run. The session is not verified, but it can still end as completed.
 - `factory-demo` prints the session status without the verification label, except
   with `--json`.
+- `redact_command` does not mask a bare `sk-` key. A denied command that contains
+  one is saved with it in the session and evidence files. The result views mask
+  it.
 
 ## AFDE-6.24 Generated Code Execution Safety
 

@@ -13,8 +13,11 @@ Product Owner:
   existing limit of one revision by default.
 - The label is computed in one place from the ordered execution evidence. A
   worker claim can make the result worse, never better.
-- A command that failed counts as settled only when the same command passes
-  later.
+- For the status, a failed test is settled when a later run that includes it
+  passes. For the label, the same run must pass with at least as many tests, so
+  that skipping the failed test is not enough.
+- A denied action blocks the session even when another action needs approval.
+  Asking first was rejected because the session could not be verified anyway.
 
 ## 2026-12-30 - AFDE-6.24 Generated Code Execution Safety
 

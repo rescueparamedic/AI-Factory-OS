@@ -25,7 +25,7 @@ from .errors import (
 from .event_stream import EventStream
 from .execution_truth import (
     apply_execution_truth_contract, describe_evidence, is_test_execution,
-    observed_test_failures, qa_failures, verification_result,
+    qa_failures, unresolved_test_failures, verification_result,
 )
 from .message_bus import MessageBus
 from .models import RuntimeSession, WorkerResult, WorkerState
@@ -410,19 +410,19 @@ class RealWorkerRuntime:
                     ),
                     automation_bridge,
                 )
-                result.output, findings = apply_execution_truth_contract(definition.worker_id, result.output, evidence)
-                session.truth_contract_findings.extend(findings)
-                _merge_execution_evidence(session, evidence)
+                result.output = _record_worker_truth(
+                    session, definition.worker_id, result.output, evidence,
+                )
             blocked_observation = _blocked_observation(evidence)
             if role_result is not None and role_request is not None:
                 role_result.output = dict(result.output)
                 role_result.evidence_references = _role_evidence_references(
                     role_result, evidence,
                 )
-                if pending_request is not None:
-                    _set_role_waiting_approval(role_result)
-                elif blocked_observation is not None:
+                if blocked_observation is not None:
                     _set_role_blocked(role_result, blocked_observation)
+                elif pending_request is not None:
+                    _set_role_waiting_approval(role_result)
                 else:
                     _route_observed_test_failure(role_result)
                 try:
@@ -678,20 +678,18 @@ class RealWorkerRuntime:
                         ),
                         automation_bridge,
                     )
-                    retry.output, findings = apply_execution_truth_contract(
-                        retry_id, retry.output, evidence,
+                    retry.output = _record_worker_truth(
+                        session, retry_id, retry.output, evidence,
                     )
-                    session.truth_contract_findings.extend(findings)
-                    _merge_execution_evidence(session, evidence)
                 role_result.output = dict(retry.output)
                 role_result.evidence_references = _role_evidence_references(
                     role_result, evidence,
                 )
                 blocked_observation = _blocked_observation(evidence)
-                if pending is not None:
-                    _set_role_waiting_approval(role_result)
-                elif blocked_observation is not None:
+                if blocked_observation is not None:
                     _set_role_blocked(role_result, blocked_observation)
+                elif pending is not None:
+                    _set_role_waiting_approval(role_result)
                 else:
                     _route_observed_test_failure(role_result)
                 try:
@@ -1104,12 +1102,17 @@ def _execute_proposals(executor, worker_id, output, root, approval_context=None,
                 evidence["verified_changed_files"].append(observed["relative_path"])
             if is_test_execution(observed):
                 evidence["verified_test_executions"].append(observed)
+        evidence["execution_evidence"].extend(
+            _not_run_evidence(item, "Structured actions replace the older request form.")
+            for item in _proposals(output, worker_id)
+        )
         return (evidence, *(waiting or (None, None)))
     if worker_id == "development_worker":
-        writes = [
-            item for item in output.get("proposed_file_writes", []) if isinstance(item, dict)
-        ]
+        writes = _proposals(output, worker_id)
         for index, item in enumerate(writes):
+            if not isinstance(item, dict):
+                evidence["execution_evidence"].append(_not_run_evidence(item, "Malformed request."))
+                continue
             relative_path = item.get("relative_path", "")
             expected_hash = _current_hash(root, relative_path)
             request = ExecutionRequest.file_write(
@@ -1120,14 +1123,16 @@ def _execute_proposals(executor, worker_id, output, root, approval_context=None,
             evidence["execution_evidence"].append(observed)
             if observed.get("status") == "WAITING_APPROVAL":
                 evidence["execution_evidence"].extend(
-                    _not_run_evidence(skipped) for skipped in writes[index + 1:]
+                    _not_run_evidence(skipped, "An earlier action needed approval.")
+                    for skipped in writes[index + 1:]
                 )
                 return evidence, request, observed
             if observed.get("status") == "SUCCEEDED" and observed.get("changed"):
                 evidence["verified_changed_files"].append(observed["relative_path"])
     if worker_id == "qa_worker":
-        for item in output.get("requested_test_executions", []):
+        for item in _proposals(output, worker_id):
             if not isinstance(item, dict) or not isinstance(item.get("argv"), list):
+                evidence["execution_evidence"].append(_not_run_evidence(item, "Malformed request."))
                 continue
             request = ExecutionRequest.command_run(item["argv"], worker_id, item.get("purpose", ""))
             observed = executor.execute(request, approval_context)
@@ -1137,13 +1142,25 @@ def _execute_proposals(executor, worker_id, output, root, approval_context=None,
     return evidence, None, None
 
 
-def _not_run_evidence(write):
+def _proposals(output, worker_id):
+    key = {
+        "development_worker": "proposed_file_writes", "qa_worker": "requested_test_executions",
+    }.get(worker_id)
+    value = output.get(key) if key else None
+    return value if isinstance(value, list) else [] if value is None else [value]
+
+
+def _not_run_evidence(item, reason):
+    """Record a requested action that was left out, so that it does not disappear."""
+    request = item if isinstance(item, dict) else {"argv": item}
+    argv = request.get("argv")
+    if "relative_path" in request:
+        action = f"afde-controlled-file-write {request['relative_path']}"
+    else:
+        action = " ".join(map(str, argv)) if isinstance(argv, list) else str(argv)
     return {
-        "action_type": ActionType.FILE_WRITE.value, "status": "NOT_RUN",
-        "normalized_action": redact_command(
-            f"afde-controlled-file-write {write.get('relative_path', '')}"
-        ),
-        "policy_reason": "An earlier action needed approval, so this one was not run.",
+        "status": "NOT_RUN", "policy_reason": reason,
+        "normalized_action": safe_message(redact_command(action)),
     }
 
 
@@ -1439,7 +1456,7 @@ def _route_observed_test_failure(result: RoleExecutionResult) -> None:
     developer = RuntimeRole.DEVELOPER.worker_id
     if (
         result.role is not RuntimeRole.QA or result.handoff_target == developer
-        or not observed_test_failures(result.output)
+        or not result.output.get("unresolved_test_failures")
     ):
         return
     result.handoff_target = developer
@@ -1526,9 +1543,10 @@ def _latest_role_result_reference(task):
 
 
 def _qa_revision_reason(output):
-    reasons = [
-        f"Test failed: {describe_evidence(item)}" for item in observed_test_failures(output)
-    ]
+    reasons = list(dict.fromkeys(
+        f"Test failed: {describe_evidence(item)}"
+        for item in output.get("unresolved_test_failures", [])
+    ))
     issues = output.get("issues", [])
     if isinstance(issues, list):
         reasons += [item for item in issues if isinstance(item, str) and item]
@@ -1635,6 +1653,18 @@ def _current_hash(root, relative_path):
     except ValueError:
         return None
     return sha256(target.read_bytes()).hexdigest() if target.is_file() else None
+
+
+def _record_worker_truth(session, worker_id, output, evidence):
+    _merge_execution_evidence(session, evidence)
+    normalized, findings = apply_execution_truth_contract(worker_id, output, {
+        **evidence,
+        "unresolved_test_failures": unresolved_test_failures(
+            session.execution_verification["evidence"],
+        ),
+    })
+    session.truth_contract_findings.extend(findings)
+    return normalized
 
 
 def _merge_execution_evidence(session, evidence):

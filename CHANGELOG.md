@@ -6,12 +6,16 @@
   command ran, even when a test failed, was denied, was skipped, never ran, or
   ran before the last file change.
 - Fixed QA acceptance following only the claim of the QA worker. A test that the
-  Runtime saw fail now starts a revision and counts against the revision limit.
-- Fixed a denied action during a QA revision ending the session as completed.
-- Fixed file writes listed after one that needs approval disappearing without a
-  record. They are still not run, but they are now recorded as `NOT_RUN`.
-- Fixed the operator commands never showing execution evidence and describing
-  every completed session the same way.
+  Runtime saw fail now starts a revision and counts against the revision limit,
+  until a run that includes it passes.
+- Fixed a denied action during a QA revision, or next to an action that needs
+  approval, ending the session as completed.
+- Fixed requested actions disappearing without a record. File writes listed
+  after one that needs approval, malformed requests, and older request forms next
+  to structured actions are still not run, but they are recorded as `NOT_RUN`.
+- Fixed the operator commands never showing execution evidence, describing every
+  completed session the same way, and stopping with an error when the console
+  cannot show a file name.
 - Changed `verified_test_executions` to list only pytest and sandbox script runs.
   Other commands stay in the execution evidence.
 

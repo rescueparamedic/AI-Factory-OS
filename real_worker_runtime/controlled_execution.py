@@ -381,7 +381,7 @@ class ControlledExecutor:
             "completed_at": completed_at.isoformat(timespec="seconds"),
             "duration_ms": int((monotonic() - clock) * 1000), "exit_code": exit_code,
             "timed_out": timed_out, "stdout": _sanitize(stdout), "stderr": _sanitize(stderr),
-            **({"tests_passed": _passed_tests(stdout)} if policy.classification == "SAFE_PYTEST" else {}),
+            **(_test_counts(stdout) if policy.classification == "SAFE_PYTEST" else {}),
             **({"added_arguments": added_arguments} if added_arguments else {}),
         }
 
@@ -547,14 +547,28 @@ def _skip_generated_files(argv: tuple[str, ...], root: Path) -> list[str]:
     return [f"--ignore={directory}" for directory in sandbox_directories(root)]
 
 
-def _passed_tests(stdout: str) -> int:
-    """Read the passed count from pytest's closing line; 0 when it is not shown."""
+def _test_counts(stdout: str) -> dict[str, int]:
+    """Read how many tests passed and failed; empty when pytest does not show it."""
 
-    for line in reversed(stdout.splitlines()):
-        if re.search(r" in \d+\.\d+s", line):
-            passed = re.search(r"(\d+) passed", line)
-            return int(passed.group(1)) if passed else 0
-    return 0
+    lines = stdout.splitlines()
+    for line in reversed(lines):
+        if re.search(r"\w in \d+\.\d+s", line):
+            found = {word: int(count) for count, word in re.findall(r"(\d+) (passed|failed|error)", line)}
+            return {
+                "tests_passed": found.get("passed", 0),
+                "tests_failed": found.get("failed", 0) + found.get("error", 0),
+            }
+    # With more than one -q, pytest leaves out that line and shows only the marks.
+    marks = "".join(
+        match.group(1) for line in lines
+        if (match := re.fullmatch(r"([.FEsxX]+)\s+\[\s*\d+%\]", line.strip()))
+    )
+    if not marks:
+        return {}
+    return {
+        "tests_passed": marks.count("."),
+        "tests_failed": marks.count("F") + marks.count("E"),
+    }
 
 
 def _command_environment() -> dict[str, str]:

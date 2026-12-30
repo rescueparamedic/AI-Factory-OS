@@ -1,10 +1,16 @@
 """AFDE-6.25: a session result follows what the Runtime observed, not what a worker claims."""
+import io
 import json
 
 import pytest
 
+from afde.cli import main
 from afde.operator import OperatorService
 from real_worker_runtime import RealWorkerRuntime
+from real_worker_runtime.controlled_execution import _test_counts
+from real_worker_runtime.execution_truth import (
+    describe_evidence, unresolved_test_failures, verification_result,
+)
 from real_worker_runtime.provider_bridge import ProviderBridge
 
 
@@ -110,15 +116,15 @@ STILL_FAILING = [turn([write("notes.txt")], [READY]), turn([write("more.txt")], 
             turn([write("test_a.py", FAILS)], [pytest_command("test_a.py")]),
             turn([write("test_b.py", PASSES)], [pytest_command("test_b.py")]),
         ],
-        "completed", "NOT_VERIFIED", "test_a.py", id="failed-test-not-run-again",
+        "failed", "NOT_VERIFIED", "test_a.py", id="failed-test-not-run-again",
     ),
     pytest.param(
         [turn([write("a.txt")], [VERSION])],
-        "completed", "NOT_VERIFIED", "No test passed", id="only-version-check",
+        "completed", "NOT_VERIFIED", "No test was seen passing", id="only-version-check",
     ),
     pytest.param(
         [turn([write("a.txt")])],
-        "completed", "NOT_VERIFIED", "No test passed", id="no-test-ran",
+        "completed", "NOT_VERIFIED", "No test was seen passing", id="no-test-ran",
     ),
     pytest.param(
         [turn([], [VERSION])],
@@ -129,11 +135,11 @@ STILL_FAILING = [turn([write("notes.txt")], [READY]), turn([write("more.txt")], 
             turn([write("test_a.py", PASSES)], [pytest_command("test_a.py")], 1),
             turn([write("b.txt")]),
         ],
-        "completed", "NOT_VERIFIED", "No test passed", id="file-changed-after-test",
+        "completed", "NOT_VERIFIED", "No test was seen passing", id="file-changed-after-test",
     ),
     pytest.param(
         [turn([write("test_a.py", PASSES)], [pytest_command("test_a.py", "-q", "-q")])],
-        "completed", "NOT_VERIFIED", "No test passed", id="pytest-result-count-hidden",
+        "completed", "VERIFIED", "passed", id="pytest-result-line-hidden",
     ),
     pytest.param(
         [turn([write("test_a.py", UNSAFE)], [VERSION, pytest_command("test_a.py")])],
@@ -175,6 +181,32 @@ def test_skipped_tests_are_not_passed_tests(tmp_path, monkeypatch):
     execution = session.execution_verification["verified_test_executions"][0]
 
     assert (execution["exit_code"], execution["tests_passed"]) == (0, 0)
+    assert session.execution_verification["status"] == "NOT_VERIFIED"
+
+
+@pytest.mark.parametrize(("others", "status"), [("", "failed"), (PASSES, "completed")])
+def test_failed_test_is_not_settled_by_skipping_it(tmp_path, monkeypatch, others, status):
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_feature.py").write_text(
+        "from pathlib import Path\n\nimport pytest\n\n\n"
+        f"@pytest.mark.skipif(Path('{SANDBOX}/skip.txt').exists(), reason='off')\n"
+        f"def test_feature():\n    assert False\n\n\n{others}",
+    )
+    command = pytest_command("tests/test_feature.py")
+    session = run_session(monkeypatch, tmp_path, [
+        turn([write("test_a.py", PASSES)], [command]),
+        turn([write("skip.txt")], [command, pytest_command("test_a.py")]),
+    ])
+    assert (session.status, session.execution_verification["status"]) == (status, "NOT_VERIFIED")
+    assert "test_feature.py" in session.execution_verification["reason"]
+
+
+def test_a_wider_passing_run_settles_the_status_but_not_the_label(tmp_path, monkeypatch):
+    add_project_test(tmp_path)
+    session = run_session(monkeypatch, tmp_path, [
+        REPAIRED[0], turn([write("ready.txt")], [pytest_command("tests/")]),
+    ])
+    assert session.status == "completed"
     assert session.execution_verification["status"] == "NOT_VERIFIED"
 
 
@@ -256,6 +288,21 @@ def test_denied_action_in_a_revision_blocks_like_one_in_the_first_run(tmp_path, 
     assert observed[0][0] == observed[0][2] == "blocked"
 
 
+@pytest.mark.parametrize("in_revision", [False, True])
+def test_denied_action_blocks_even_when_another_one_needs_approval(
+    tmp_path, monkeypatch, in_revision,
+):
+    (tmp_path / SANDBOX).mkdir()
+    (tmp_path / SANDBOX / "old.txt").write_text("old")
+    mixed = turn([write("../outside.txt"), write("old.txt", "new\n")])
+    session = run_session(
+        monkeypatch, tmp_path, [turn([], [VERSION], 1), mixed] if in_revision else [mixed],
+    )
+    assert session.status == "blocked"
+    assert session.pending_approval is None
+    assert (tmp_path / SANDBOX / "old.txt").read_text() == "old"
+
+
 @pytest.mark.parametrize("claim", ["2", -1, True])
 def test_malformed_failure_claim_still_does_not_complete(tmp_path, monkeypatch, claim):
     session = run_session(monkeypatch, tmp_path, [
@@ -271,9 +318,10 @@ def test_worker_cannot_supply_its_own_execution_evidence(tmp_path, monkeypatch, 
         "policy_classification": "SAFE_PYTEST", "status": "SUCCEEDED",
         "argv": pytest_command("test_a.py"), "exit_code": exit_code, "tests_passed": 5,
     }
-    session = run_session(monkeypatch, tmp_path, [
-        turn([write("a.txt")], [], 0, verified_test_executions=[invented]),
-    ])
+    session = run_session(monkeypatch, tmp_path, [turn(
+        [write("a.txt")], [], 0,
+        verified_test_executions=[invented], unresolved_test_failures=[invented],
+    )])
     assert session.status == "completed"
     assert session.execution_verification["status"] == "NOT_VERIFIED"
     assert session.execution_verification["verified_test_executions"] == []
@@ -299,6 +347,40 @@ def test_action_dropped_behind_an_approval_is_recorded_and_not_verified(tmp_path
     ]
     assert verification["status"] == "NOT_VERIFIED"
     assert "NOT_RUN" in verification["reason"] and "later.txt" in verification["reason"]
+
+
+def test_malformed_test_request_is_recorded_and_not_verified(tmp_path, monkeypatch):
+    session = run_session(monkeypatch, tmp_path, [turn(
+        [write("test_a.py", PASSES)], [
+            pytest_command("test_a.py"), "python -m pytest tests/test_bad.py -q",
+        ],
+    )])
+    verification = session.execution_verification
+    assert (session.status, verification["status"]) == ("completed", "NOT_VERIFIED")
+    assert "NOT_RUN python -m pytest tests/test_bad.py" in verification["reason"]
+
+
+@pytest.mark.parametrize("worker", ["development_worker", "qa_worker"])
+def test_request_ignored_next_to_structured_actions_is_recorded(tmp_path, monkeypatch, worker):
+    original = ProviderBridge.generate
+
+    def generate(self, worker_id, request, context):
+        output = original(self, worker_id, request, context)
+        if worker_id == worker == "development_worker":
+            output["proposed_file_writes"] = [write("left_out.txt")]
+        if worker_id == worker == "qa_worker":
+            output["requested_test_executions"] = [
+                {"argv": pytest_command("left_out.txt"), "purpose": "check"},
+            ]
+        return output
+
+    monkeypatch.setattr(ProviderBridge, "generate", generate)
+    session = RealWorkerRuntime(tmp_path).run(
+        "[tool-action-auto]", live=False, enable_controlled_execution=True,
+    )
+    verification = session.execution_verification
+    assert (session.status, verification["status"]) == ("completed", "NOT_VERIFIED")
+    assert "NOT_RUN" in verification["reason"] and "left_out.txt" in verification["reason"]
 
 
 @pytest.mark.parametrize("action_type", ["TEST_RUN", "COMMAND_RUN"])
@@ -365,8 +447,8 @@ def test_operator_sees_the_label_the_reason_and_every_observed_action(tmp_path, 
     }
 
     assert result.status == "completed"
-    assert "not verified" in result.summary and "No test passed" in result.summary
-    assert evidence["execution_verification"][0].startswith("NOT_VERIFIED: No test passed")
+    assert "not verified" in result.summary and "No test was seen passing" in result.summary
+    assert evidence["execution_verification"][0].startswith("NOT_VERIFIED: No test was seen passing")
     assert len(evidence["execution_evidence"]) == 2
     assert "a.txt" in evidence["execution_evidence"][0]
     assert "python --version (exit code 0)" in evidence["execution_evidence"][1]
@@ -416,3 +498,121 @@ def test_session_that_ends_at_the_approval_records_why_it_is_not_verified(
     assert session["status"] == ("blocked" if rejected else "failed")
     assert session["execution_verification"]["status"] == "NOT_VERIFIED"
     assert "old.txt" in session["execution_verification"]["reason"]
+
+
+SECRETS = ["--key", "sk-FAKEFAKE1234567890", "api_key=FAKEVALUE123", "\x1b[2J\U0001f600"]
+
+
+@pytest.mark.parametrize("left_out", [False, True])
+def test_result_views_hide_secrets_and_control_characters(
+    tmp_path, monkeypatch, capsys, left_out,
+):
+    argv = ["python", "tool.py", *SECRETS]
+    session = run_session(monkeypatch, tmp_path, [
+        turn([write("a.txt")], [" ".join(argv) if left_out else argv]),
+    ])
+    assert main([
+        "operator-status", "--session-id", session.session_id, "--workspace", str(tmp_path),
+    ]) == 0
+    shown = capsys.readouterr().out + report_text(tmp_path, session).split("## Plan")[0]
+
+    assert "tool.py" in shown and "[REDACTED]" in shown
+    assert "FAKEFAKE" not in shown and "FAKEVALUE" not in shown and "\x1b" not in shown
+    if left_out:
+        assert "FAKEFAKE" not in json.dumps(session.execution_verification)
+
+
+@pytest.mark.parametrize("options", [(), ("--json",)])
+def test_operator_result_prints_on_a_console_that_cannot_show_a_file_name(
+    tmp_path, monkeypatch, options,
+):
+    session = run_session(monkeypatch, tmp_path, [turn([write("\U0001f600.txt")])])
+    output = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    monkeypatch.setattr("sys.stdout", output)
+    code = main([
+        "operator-status", "--session-id", session.session_id,
+        "--workspace", str(tmp_path), *options,
+    ])
+    output.flush()
+    text = output.buffer.getvalue().decode("cp1252")
+
+    assert code == 0
+    assert "U0001f600.txt" in text if not options else json.loads(text)["evidence"]
+
+
+def run_of(*targets, exit_code=0, passed=1, failed=0, classification="SAFE_PYTEST"):
+    return {
+        "status": "FAILED" if exit_code else "SUCCEEDED",
+        "policy_classification": classification, "exit_code": exit_code,
+        "argv": ["python", "-m", "pytest", *targets, "-q"],
+        "tests_passed": passed, "tests_failed": failed,
+    }
+
+
+@pytest.mark.parametrize(("failed", "later", "settled", "settled_for_label"), [
+    (["tests/test_a.py"], ["tests/test_a.py"], True, True),
+    (["tests/test_a.py"], ["./tests/test_a.py", "-x"], True, True),
+    (["tests/test_a.py"], ["tests"], True, False),
+    (["tests/test_a.py::test_x"], ["tests/test_a.py"], True, False),
+    (["tests/test_a.py::TestA::test_x"], ["tests/test_a.py::TestA"], True, False),
+    (["tests/test_a.py", "tests/test_b.py"], ["tests/test_a.py"], False, False),
+    (["tests/test_a.py"], ["tests/test_ab.py"], False, False),
+    (["tests/test_a.py"], ["tests/test_a.py::test_x"], False, False),
+    (["tests/test_a.py::test_xy"], ["tests/test_a.py::test_x"], False, False),
+    (["tests_more/test_a.py"], ["tests"], False, False),
+    ([], ["tests/test_a.py"], False, False),
+    (["tests/test_a.py"], [], True, False),
+    (["controlled_execution/test_a.py"], [], False, False),
+    ([], [], True, True),
+])
+def test_which_later_run_settles_a_failed_one(failed, later, settled, settled_for_label):
+    evidence = [run_of(*failed, exit_code=1, passed=0, failed=1), run_of(*later)]
+    assert (not unresolved_test_failures(evidence)) is settled
+    assert (not unresolved_test_failures(evidence, same_tests=True)) is settled_for_label
+
+
+def test_other_command_is_settled_only_when_it_passes_later():
+    done = [{"status": "SUCCEEDED", "changed": True}, run_of("tests/test_a.py")]
+    check = {
+        "status": "FAILED", "policy_classification": "SAFE_GIT_INSPECTION",
+        "argv": ["git", "diff", "--check"], "exit_code": 2,
+    }
+    passed = {**check, "status": "SUCCEEDED", "exit_code": 0}
+
+    assert verification_result("completed", [check, passed, *done])[0] == "VERIFIED"
+    assert verification_result("completed", [passed, check, *done])[0] == "NOT_VERIFIED"
+
+
+def test_label_needs_every_test_of_the_failed_run_to_pass():
+    failed = run_of("tests/test_a.py", exit_code=1, passed=3, failed=2)
+    for passed, settled in ((4, False), (5, True)):
+        evidence = [failed, run_of("tests/test_a.py", passed=passed)]
+        assert (not unresolved_test_failures(evidence, same_tests=True)) is settled
+
+
+def test_waiting_action_is_settled_only_by_its_own_later_evidence():
+    read = {"status": "SUCCEEDED", "tool_action_type": "FILE_READ"}
+    waiting = {"status": "WAITING_APPROVAL", "tool_action_type": "FILE_READ"}
+    changed = {"status": "SUCCEEDED", "changed": True, "request_id": "EXE-1"}
+    done = [changed, run_of("tests/test_a.py")]
+    asked = {"status": "WAITING_APPROVAL", "request_id": "EXE-1"}
+
+    assert verification_result("completed", [asked, *done])[0] == "VERIFIED"
+    assert verification_result("completed", [waiting, read, *done])[0] == "NOT_VERIFIED"
+    assert verification_result("completed", [*done, asked])[0] == "NOT_VERIFIED"
+    mismatch = {"status": "PREIMAGE_MISMATCH", "request_id": "EXE-1"}
+    assert "PREIMAGE_MISMATCH" in verification_result("failed", [asked, mismatch])[1]
+    assert describe_evidence({}) == "UNKNOWN action"
+
+
+@pytest.mark.parametrize(("stdout", "passed", "failed"), [
+    ("..  [100%]\n2 passed in 0.01s\n", 2, 0),
+    ("== 1 failed, 3 passed, 2 skipped, 1 warning in 65.32s (0:01:05) ==\n", 3, 1),
+    ("== 2 passed, 2 errors in 0.20s ==\n", 2, 2),
+    ("1 skipped in 0.01s\n", 0, 0),
+    ("no tests ran in 0.00s\n", 0, 0),
+    (".F.sxE   [ 50%]\n..  [100%]\nFAILED tests/test_a.py::test_x - assert 0\n", 4, 2),
+])
+def test_pytest_counts_are_read_from_its_output(stdout, passed, failed):
+    assert _test_counts(stdout) == {"tests_passed": passed, "tests_failed": failed}
+    assert _test_counts("nothing to see") == {}
