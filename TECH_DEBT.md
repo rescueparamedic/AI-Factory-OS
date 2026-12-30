@@ -14,6 +14,13 @@
   `python controlled_execution/<file>.py` without reading the file. This affects
   the Sprint Auto Runner, whose steps come from a definition file, not from an
   AI worker.
+- `RealWorkerRuntime._run_revision` does not check for a denied action, unlike
+  the first run. A denial during a QA revision therefore ends the session as
+  completed with `NOT_VERIFIED` instead of blocked.
+- A workspace whose own pytest settings name `controlled_execution`, for example
+  in `testpaths`, still loads generated files in a run over repository tests.
+  This repository does not, and an AI worker cannot write those settings files
+  without approval.
 - Controlled execution removes only `OPENAI_API_KEY` from the environment of its
   commands. Other credentials set as environment variables are still passed on.
 

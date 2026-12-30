@@ -9,8 +9,9 @@
 - A pytest run over repository tests skips the sandbox.
 - Commands run by controlled execution no longer receive `OPENAI_API_KEY`.
 - Tests that a live provider writes with real code cannot run for now. The
-  request is denied, the session ends as blocked, and nothing is reported as
-  verified.
+  request is denied and nothing is reported as verified. The session ends as
+  blocked, or as completed with `NOT_VERIFIED` when the denial happens during a
+  QA revision.
 - No new Capability, no breaking public contract change, and no schema change.
   Command evidence gains the optional field `added_arguments`.
 
@@ -823,8 +824,8 @@
 | 항목 | 내용 |
 |---|---|
 | Version | v1.0.0 |
-| Latest completed Sprint | AFDE-6.22 Governed Production Action Planning |
-| Current Sprint | AFDE-6.23 Governance Synchronization |
+| Latest completed Sprint | AFDE-6.23 Governance Synchronization |
+| Current Sprint | AFDE-6.24 Generated Code Execution Safety |
 | Latest completed Capability | `CAP-PRODUCTIONADAPTERRUNTIMEEVENTSTREAM-0001` (`implemented`, `M3`) |
 | Registered Capabilities | 24 |
 | Current Baseline | `e27038366e0428bf0f72e655a85100815dd025a9` |

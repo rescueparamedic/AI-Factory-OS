@@ -7,6 +7,9 @@
   file, folder, or argument file, and a run without a target could collect them.
 - Fixed the print-only script check accepting code hidden behind a source
   encoding declaration, and sandbox files that replace a standard library module.
+- Fixed a Python option such as `-c<code>` being approved when it was written to
+  look like the path of a sandbox script, in controlled execution and in
+  Approval Guardian.
 - Fixed a workspace stored below a folder named `tests` accepting every pytest
   target.
 - Stopped passing `OPENAI_API_KEY` to commands run by controlled execution.

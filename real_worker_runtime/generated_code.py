@@ -15,7 +15,8 @@ import warnings
 
 
 SAFE_EXECUTION_DIR = "controlled_execution"
-# Python would decode such a file differently from the text that was checked.
+# Python could decode such a file differently from the text that was checked. The
+# whole file is searched because Python also counts a lone "\r" as a line end.
 _ENCODING_DECLARATION = re.compile(rb"coding[:=]")
 
 
@@ -67,7 +68,7 @@ def _matches(path: Path, accepts, allow_empty: bool = False) -> bool:
             return False
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            body = ast.parse(source).body
+            body = ast.parse(source.decode("utf-8")).body
     except (OSError, SyntaxError, ValueError, RecursionError, MemoryError):
         return False
     return (allow_empty or bool(body)) and all(accepts(statement) for statement in body)

@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from approval_guardian import ApprovalDecision, ApprovalGuardian, ApprovalRequest
 from real_worker_runtime.controlled_execution import (
     ControlledExecutionPolicy, ControlledExecutor, ExecutionRequest,
 )
@@ -91,6 +92,13 @@ BLOCKED = {
     "argument file": (
         lambda m: {**direct(m), f"{SANDBOX}/tests/args.txt": f"{SANDBOX}/a/test_a.py\n"},
         [f"@{SANDBOX}/tests/args.txt"],
+    ),
+    "text file after a literal test": (
+        lambda m: {
+            f"{SANDBOX}/test_a.py": LITERAL_TEST,
+            f"{SANDBOX}/tests/notes.txt": doctest_text(m),
+        },
+        [f"{SANDBOX}/test_a.py", f"{SANDBOX}/tests/notes.txt"],
     ),
     "conftest beside a literal test": (
         lambda m: {f"{SANDBOX}/a/conftest.py": code(m), f"{SANDBOX}/a/test_a.py": LITERAL_TEST},
@@ -205,6 +213,98 @@ def test_an_encoding_declaration_cannot_hide_code(workspace, marker, header):
     result = run(executor, ["python", f"{SANDBOX}/hidden.py"])
     assert not marker.exists()
     assert result["status"] == "DENIED"
+
+
+@pytest.mark.parametrize("option", [
+    "-cexec(open('{sandbox}/code.txt').read())#",
+    "-c__import__('runpy').run_path('{sandbox}/code.txt')#",
+    "-Icexec(open('{sandbox}/code.txt').read())#",
+    "-Wignore",
+])
+def test_an_option_cannot_pose_as_a_script_path(workspace, marker, option):
+    """The ".." parts lead to a literal script, but Python reads an option."""
+
+    executor = ControlledExecutor(workspace)
+    write(executor, f"{SANDBOX}/code.txt", code(marker))
+    write(executor, f"{SANDBOX}/show.py", 'print("x")\n')
+    prefix = option.format(sandbox=SANDBOX)
+    argument = f"{prefix}{'/..' * (prefix.count('/') + 1)}/{SANDBOX}/show.py"
+    assert (workspace / argument).resolve() == workspace / SANDBOX / "show.py"
+    result = run(executor, ["python", argument])
+    assert not marker.exists()
+    assert result["status"] == "DENIED"
+    guardian = ApprovalGuardian(workspace).evaluate(ApprovalRequest(
+        command=f"python {argument}", cwd=str(workspace), runs_without_shell=True,
+    ))
+    assert guardian.decision is not ApprovalDecision.AUTO_APPROVE
+
+
+def test_python_receives_the_checked_script_path(workspace):
+    received = []
+
+    def runner(argv, **kwargs):
+        received.append(argv)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    executor = ControlledExecutor(workspace, runner=runner)
+    write(executor, f"{SANDBOX}/show.py", 'print("x")\n')
+    result = run(executor, ["python", f"tests/../{SANDBOX}/show.py"])
+    assert received[0][1:] == [str(workspace.resolve() / SANDBOX / "show.py")]
+    assert result["argv"] == ["python", f"tests/../{SANDBOX}/show.py"]
+
+
+@pytest.mark.parametrize("content", [
+    b"def test_x():\n    assert 1 == open('m', 'w')\n",
+    b"def test_x():\n    assert open('m', 'w') == 1\n",
+    b"def test_x(*args):\n    assert 1\n",
+    b"def test_x(**kwargs):\n    assert 1\n",
+    b"def test_x(*, a=open('m', 'w')):\n    assert 1\n",
+    b"def test_x[T: open('m', 'w')]():\n    assert 1\n",
+    b"async def test_x():\n    assert 1\n",
+    b"def helper():\n    assert 1\n",
+    b"class test_x:\n    assert 1\n",
+    b"",
+], ids=range(10))
+def test_only_literal_tests_are_accepted(workspace, content):
+    folder = workspace / SANDBOX
+    folder.mkdir()
+    (folder / "test_a.py").write_bytes(content)
+    result = ControlledExecutionPolicy(workspace).classify(
+        ExecutionRequest.command_run([*PYTEST, f"{SANDBOX}/test_a.py"], "qa_worker", "x")
+    )
+    assert (result.decision, result.classification) == ("DENY", "GENERATED_CODE_EXECUTION")
+
+
+@pytest.mark.parametrize("content", [
+    b"print('x', file=open('m', 'w'))\n",
+    b"print(*[1])\n",
+    b"print(f'{1}')\n",
+    b"print(b'x')\n",
+    b"\xef\xbb\xbfprint('x')\n",
+    b"print('\xff')\n",
+    b"print(" + b"-" * 20000 + b"1)\n",
+    b"print(" + b"(" * 20000 + b"1" + b")" * 20000 + b")\n",
+    b"def test_x():\n    assert 1\n",
+    b"",
+], ids=[
+    "keyword", "starred", "f-string", "bytes", "byte order mark", "not UTF-8",
+    "deep operators", "deep parentheses", "test function", "empty",
+])
+def test_only_literal_print_scripts_are_accepted(workspace, content):
+    folder = workspace / SANDBOX
+    folder.mkdir()
+    (folder / "show.py").write_bytes(content)
+    result = ControlledExecutionPolicy(workspace).classify(
+        ExecutionRequest.command_run(["python", f"{SANDBOX}/show.py"], "qa_worker", "x")
+    )
+    assert (result.decision, result.classification) == ("DENY", "UNSUPPORTED_COMMAND")
+
+
+def test_an_uppercase_python_suffix_is_checked(workspace, marker):
+    executor = ControlledExecutor(workspace)
+    write(executor, f"{SANDBOX}/LINECACHE.PY", code(marker))
+    write(executor, f"{SANDBOX}/show.py", 'print("x")\n')
+    assert run(executor, ["python", f"{SANDBOX}/show.py"])["status"] == "DENIED"
 
 
 def test_a_declared_encoding_is_refused_even_for_literal_content(workspace):

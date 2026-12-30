@@ -195,7 +195,8 @@ class ControlledExecutionPolicy:
             if not all(is_runnable_test(item, self.root) for item in generated):
                 return PolicyResult("DENY", "GENERATED_CODE_EXECUTION", "Tests in the execution sandbox run only while every Python file there is limited to literal values.", safe_repr)
             return PolicyResult("AUTO_APPROVE", "SAFE_PYTEST", "Allowlisted bounded pytest command.", safe_repr)
-        if len(argv) == 2 and lowered[0] == "python":
+        # Python reads a leading "-" as an option even when the rest looks like a path.
+        if len(argv) == 2 and lowered[0] == "python" and not argv[1].startswith("-"):
             script = Path(argv[1])
             target = (self.root / script).resolve() if not script.is_absolute() else script.resolve()
             sandbox = self.root / SAFE_EXECUTION_DIR
@@ -359,7 +360,13 @@ class ControlledExecutor:
     def _run_command(self, request: ExecutionRequest, policy: PolicyResult) -> dict[str, Any]:
         started = datetime.now().astimezone(); clock = monotonic(); timed_out = False
         added_arguments = _skip_generated_files(request.argv, self.root)
-        execution_argv = list(request.argv) if request.argv and request.argv[0].lower() == 'git' else [sys.executable, *request.argv[1:], *added_arguments]
+        if request.argv and request.argv[0].lower() == 'git':
+            execution_argv = list(request.argv)
+        elif policy.resolved_target:
+            # Run exactly the script that was checked, not another reading of its path.
+            execution_argv = [sys.executable, policy.resolved_target]
+        else:
+            execution_argv = [sys.executable, *request.argv[1:], *added_arguments]
         try:
             completed = self.runner(
                 execution_argv, cwd=self.root, capture_output=True, text=True,
@@ -520,7 +527,9 @@ def _safe_pytest_arg(value: str, root: Path) -> bool:
 
 
 def _pytest_target(value: str, root: Path) -> Path:
-    return (root / value.split("::", 1)[0]).resolve()
+    """Remove ".." before following links, in the same order as pytest."""
+
+    return Path(os.path.abspath(root / value.split("::", 1)[0])).resolve()
 
 
 def _pytest_targets(argv: tuple[str, ...], root: Path) -> list[Path]:
