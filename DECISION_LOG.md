@@ -1,5 +1,59 @@
 # Decision Log
 
+## 2026-12-30 - AFDE-6.23 Governance Synchronization
+
+`AD-AFDE-6.23-001`, development workflow, approved by the Product Owner:
+
+- One plan approval covers design, implementation, tests, commits, pushes to an
+  `agent/*` branch, and the pull request. Leaving the plan or creating a cost
+  stops the work. Every merge needs its own explicit approval.
+- Claude implements and Codex reviews read-only, replacing the Chat, Work,
+  Codex, and PowerShell stages. The roles of AI workers inside the product are
+  a separate decision.
+- Review depth follows the risk grade: CI for documentation and simple fixes;
+  an independent Claude session in addition for ordinary features; a Codex
+  read-only review in addition for security, approval, executor, and merge
+  rules.
+- The workflow and governance documents are revised in place under their v1
+  names, as in the revision of 2026-07-27. No second active workflow document
+  exists.
+
+`AD-AFDE-6.23-002`, work branches and pushes, approved by the Product Owner:
+
+- New work uses `agent/*`, and `feature/*` stays recognized. Commits on work
+  branches stay automatic.
+- A push requested inside the product requires user approval because the
+  repository is public. The controlled executor does not resume an approved
+  push, so product-side pushes through it stay unavailable for now.
+
+`AD-AFDE-6.23-003`, credential files:
+
+- Production action planning and the runtime file-read adapter share one
+  name-based rule, so the two boundaries cannot drift apart. It denies every
+  `.env` variant, including templates.
+
+## 2026-08-08 to 2026-12-30 - AFDE-6.12 to AFDE-6.22 Decisions Recorded Late
+
+Recorded in AFDE-6.23 from the merged pull requests and code. Merge commits are
+listed in `PROJECT_STATUS.md`.
+
+- `AD-AFDE-6.18-001` and `AD-AFDE-6.18-002` (PR #70): project credential
+  readiness additively into the Runtime binding chain, keep the legacy
+  Execution Path and Runtime integration semantics, and reuse the existing
+  `CodexAutomationBridge` instead of a parallel binding framework. The pull
+  request does not separate the two decisions further.
+- `AD-AFDE-6.19-001` (PR #71): connect the existing Planner-to-Runtime services
+  behind one supported orchestration service without manual object assembly.
+- `AD-AFDE-6.20-001` (PR #72): project the Runtime result into the existing
+  Worker result contract, with exactly one Runtime execution.
+- `AD-AFDE-6.21-001` (PR #73): finalize one governed result with local durable
+  history and exactly one Runtime execution. Convergence with
+  `RealWorkerRuntime` stays out of scope.
+- `AD-AFDE-6.22-001` (PR #74): plan exactly one read-only existing `ToolAction`
+  without Runtime execution, a new Capability, or Desktop integration.
+- AFDE-6.12 to AFDE-6.17 (PR #64 to #69) were synchronization, registry
+  consistency, and test-contract repairs without an architecture change.
+
 ## 2026-08-06 - AFDE-6.11 Runtime Event Stream Merge Decision
 
 - Approved `CAP-PRODUCTIONADAPTERRUNTIMEEVENTSTREAM-0001` at M3 with

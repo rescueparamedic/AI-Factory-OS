@@ -1,5 +1,76 @@
 # AI Factory OS Project Status
 
+## AFDE-6.23 Governance Synchronization
+
+- Status: `IN REVIEW`. Not merged.
+- The runtime file-read adapter and production action planning share one
+  credential-file rule, so the adapter no longer returns `.env` variants or
+  `settings.json`.
+- `agent/*` and `feature/*` are both recognized as work branches. Local commits
+  on them stay automatic, and every push requested inside the product now
+  requires user approval.
+- The development workflow, governance, merge, and approval documents describe
+  the workflow approved by the Product Owner, and the records missing since
+  AFDE-6.7 are filled in.
+- No new Capability, public contract, or schema change. The merge script is
+  unchanged.
+
+## AFDE-6.22 Governed Production Action Planning
+
+- Status: `COMPLETE / MERGED` through PR #74 with merge commit
+  `ed070f4d721a3362b88cb80e6d2ec49cd68eabe3`.
+- `afde/production_action_planning` turns one natural-language request into
+  exactly one validated read-only `ToolAction` (`FILE_READ`, `GIT_STATUS`, or
+  `GIT_DIFF`) without executing it.
+- Planning rejects credential-like file targets.
+
+## AFDE-6.21 Production Governed Result Finalization
+
+- Status: `COMPLETE / MERGED` through PR #73 with merge commit
+  `eb896908c3baa5d90d2f03dd823a081133be7e1b`.
+- `afde/production_governed_result_finalization` carries one governed execution
+  through observation, event, bounded stream, and local durable history to one
+  final result, with exactly one Runtime execution.
+
+## AFDE-6.20 Production Runtime-to-Worker Operational Dispatch
+
+- Status: `COMPLETE / MERGED` through PR #72 with merge commit
+  `f4637b21805d57da270a751cf8ab781dc489210b`.
+- `afde/production_planner_worker_dispatch` projects the Runtime result into the
+  existing Worker result contract without a second Runtime execution.
+
+## AFDE-6.19 Production Planner-to-Runtime Operational Orchestration
+
+- Status: `COMPLETE / MERGED` through PR #71 with merge commit
+  `6af4182efaf065ca932776897f9964596bbec1e4`.
+- `afde/production_orchestration` connects the existing planning, resolution,
+  selection, binding, and Runtime execution services behind one entry point.
+
+## AFDE-6.18 Codex Automation Bridge Production Adapter Binding
+
+- Status: `COMPLETE / MERGED` through PR #70 with merge commit
+  `69a4aa5f6bd31dbd743118a41d0605a689fe67d8`.
+- Credential readiness is projected into Runtime integration, and the existing
+  `CodexAutomationBridge` is bound as a concrete production adapter. The bridge
+  is a local structured executor and does not call the Codex service.
+
+## AFDE-6.18 to AFDE-6.22 Operational Boundary
+
+- These Sprints registered no new Capability. The registry stays at 24.
+- The production path is not connected to the CLI, Desktop, or operator
+  surfaces, and no production `RuntimeExecutionAuthorityProvider` exists. Only
+  tests supply one. Live external execution is `NOT_VERIFIED`.
+
+## AFDE-6.13 to AFDE-6.17 Consistency Sprints
+
+| Sprint | Result | PR | Merge commit |
+|---|---|---|---|
+| AFDE-6.17 | Cross-platform path semantics of controlled execution repaired | #69 | `cd550dcb85c6d4c6c364d0d930071c4ad8b481d8` |
+| AFDE-6.16 | Capability descriptions made consistent in the registry | #68 | `4ba9645ca84d886219201ce4bab00df62abc0e13` |
+| AFDE-6.15 | `CAP-EXECPATH-0001` canonical name made consistent | #67 | `8fa25ae281d00269adcbe4a85214d8e7805089da` |
+| AFDE-6.14 | `CAP-PLANRES-0001` normative registry entry restored | #66 | `7c56488cc08dc4af0779e7c284b7e2f4759b6c1d` |
+| AFDE-6.13 | Project status synchronized after AFDE-6.12 | #65 | `eab2b15030bba8d691fd90f245c0e27afddafdc1` |
+
 ## AFDE-6.12 Documentation Synchronization after Runtime Event Stream
 
 - Status: `COMPLETE / MERGED`.
@@ -733,17 +804,16 @@
 | 항목 | 내용 |
 |---|---|
 | Version | v1.0.0 |
-| Latest completed Sprint | AFDE-6.12 Documentation Synchronization after Runtime Event Stream |
-| Current Sprint | AFDE-6.13 Project Status Synchronization after AFDE-6.12 Merge |
+| Latest completed Sprint | AFDE-6.22 Governed Production Action Planning |
+| Current Sprint | AFDE-6.23 Governance Synchronization |
 | Latest completed Capability | `CAP-PRODUCTIONADAPTERRUNTIMEEVENTSTREAM-0001` (`implemented`, `M3`) |
 | Registered Capabilities | 24 |
-| Current Baseline | `67b07979330784ef61b0940fbfbe2a4df14bfcd3` |
-| Current Scope | Documentation synchronization only; no Capability or Runtime change |
+| Current Baseline | `ed070f4d721a3362b88cb80e6d2ec49cd68eabe3` |
+| Current Scope | Credential-file reads, work-branch rules, push approval, and document synchronization; no new Capability |
 
 ## 현재 진행
 
-- Synchronize `PROJECT_STATUS.md` and its existing Documentation Registry
-  metadata after the AFDE-6.12 merge.
-- Preserve the approved Architecture Decision, repository structure, Runtime
-  code, tests, public contracts, package boundaries, Capability Registry
-  structure, and ROADMAP unchanged.
+- Complete the high-grade reviews of AFDE-6.23 and wait for the Product Owner's
+  merge approval.
+- Next candidate: AFDE-6.24 executor safety, listed in `TECH_DEBT.md`. It needs
+  its own approval.

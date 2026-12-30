@@ -50,38 +50,28 @@ AFDE-4.7 is a C2 document change. It is not authorization for a C3 change.
 
 ## Collaboration Workflow Governance
 
-Chat classifies every Sprint before implementation begins.
+`docs/development/AFDE_WORKFLOW_v1.md` is the canonical development workflow.
+The Product Owner approves the plan and the merge. Claude designs, implements,
+tests, commits, pushes, and opens the pull request inside the approved plan.
+Review depends on the risk grade:
 
-| Sprint type | Typical scope | Required workflow |
-| --- | --- | --- |
-| General Sprint | Existing Capability extension; Adapter; Provider; UI; Presenter; Projection; Contract-preserving Repository implementation; Persistence; tests; bug fixes; documentation | `Chat → Codex → Chat → PowerShell` |
-| Architecture Sprint | Runtime; Architecture; Public or Repository Contract; new Layer; Build vs Buy; Open Source research; large-scale refactoring | `Chat → Work → Codex → Chat → PowerShell` |
+| Grade | Required review |
+| --- | --- |
+| Low: documentation and simple fixes | CI |
+| Normal: ordinary features | CI and an independent Claude session |
+| High: security, approval, executor, or merge rules, in code or in documents | CI, an independent Claude session, and a Codex read-only review |
 
-Work is limited to Repository Audit, Existing Capability Audit, Open Source
-Audit, Architecture Audit, and Architecture Review. It is not used for a
-General Sprint and is not repeated after Codex.
-
-Chat owns Sprint classification, the Work decision, Codex prompt generation,
-result review, and merge approval. Codex owns implementation, tests,
-repository-defined builds, and the final report. After explicit Chat approval,
-PowerShell owns merge, `develop` synchronization, and authorized branch
-cleanup.
-
-The former default workflow is retired. There is no post-Codex Work stage.
+The Chat, Work, Codex, and PowerShell stages used before AFDE-6.23 are retired.
 
 ## Review and Approval Gate
 
 Before approval:
 
-1. Chat classifies the Sprint as General or Architecture;
-2. for an Architecture Sprint, Work completes only the required Repository,
-   Existing Capability, Open Source, Architecture Audit, or Architecture
-   Review;
-3. Codex audits current `develop` and working-tree state within the approved
-   implementation scope;
-4. identify canonical and untracked documents;
-5. map reused capabilities and gaps;
-6. identify exact files to modify, create, and preserve.
+1. state the scope and the risk grade;
+2. audit current `develop` and working-tree state;
+3. identify canonical and untracked documents;
+4. map reused capabilities and gaps;
+5. identify exact files to modify, create, and preserve.
 
 Before merge:
 
@@ -89,10 +79,11 @@ Before merge:
    supersession relationships;
 2. confirm Registry and source document changes are synchronized;
 3. confirm no Runtime, Product Layer, Planner, Resolver, Tool Adapter, public
-   contract, or Evidence schema change entered the Sprint;
-4. review the complete diff;
+   contract, or Evidence schema change entered the Sprint outside its approved
+   scope;
+4. complete the reviews required by the risk grade on the complete diff;
 5. record the decision, status, and changelog entry;
-6. obtain Chat and Product Owner approval for merge.
+6. obtain Product Owner approval for merge.
 
 Approval of architecture edits does not imply approval of implementation,
 external calls, publication, deployment, or merge.
@@ -100,18 +91,18 @@ external calls, publication, deployment, or merge.
 ## Git Workflow
 
 - `develop` is the repository Source of Truth.
-- Changes occur on a dedicated `feature/*` branch based on synchronized
-  `develop`.
+- New changes occur on a dedicated `agent/*` branch based on synchronized
+  `develop`. `feature/*` remains recognized for earlier branches.
 - Unrelated dirty or untracked user work is preserved.
 - Commits are focused and auditable.
 - Pull requests target `develop`.
 - Merge Commit only is the accepted merge strategy.
 - Direct push to protected branches and automatic merge are prohibited.
-- Merge requires explicit Chat and user approval.
-- Codex commits and pushes validated changes and updates or opens the pull
-  request.
-- PowerShell performs merge, `develop` synchronization, and authorized branch
-  cleanup only after approval.
+- Merge requires explicit Product Owner approval.
+- Claude commits and pushes validated changes and updates or opens the pull
+  request within the approved plan.
+- Merge, `develop` synchronization, and authorized branch cleanup happen only
+  after approval.
 
 ## Registry Synchronization
 

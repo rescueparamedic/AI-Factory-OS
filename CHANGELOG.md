@@ -1,5 +1,82 @@
 # Sprint AFDE-2 Changelog
 
+## AFDE-6.23 Governance Synchronization (Unreleased)
+
+- Fixed the runtime file-read adapter returning and recording the content of
+  `.env` variants, `settings.json`, and other credential-like files. It now
+  shares one rule with production action planning in
+  `approval_guardian/credential_files.py`.
+- Recognized `agent/*` next to `feature/*` as a work branch in Approval
+  Guardian and controlled execution.
+- Changed work-branch pushes requested inside the product from automatic to
+  user approval, and tightened the two tests that expected an automatic push.
+- Replaced the retired Chat, Work, Codex, and PowerShell stages with the
+  approved workflow in the workflow and governance documents, and documented
+  how merges run until the merge script switches are replaced.
+- Filled in the status, changelog, decision, and technical-debt records missing
+  since AFDE-6.7.
+
+## AFDE-6.22 Governed Production Action Planning (Unreleased)
+
+- Added `ProductionActionPlanner`, which converts one natural-language request
+  into exactly one validated `FILE_READ`, `GIT_STATUS`, or `GIT_DIFF` action
+  without executing it.
+- Rejected credential-like file targets, including `.env` variants.
+
+## AFDE-6.21 Production Governed Result Finalization (Unreleased)
+
+- Added `ProductionGovernedResultFinalizer`, which completes one governed
+  execution through observation, event, bounded stream, and local durable
+  history, and records upstream failures truthfully without retries.
+
+## AFDE-6.20 Production Runtime-to-Worker Operational Dispatch (Unreleased)
+
+- Added `ProductionPlannerWorkerDispatcher` and a post-Runtime Worker result
+  projector while keeping exactly one Runtime execution.
+
+## AFDE-6.19 Production Planner-to-Runtime Operational Orchestration (Unreleased)
+
+- Added `ProductionPlannerRuntimeOrchestrator`, one fail-closed entry point over
+  the existing planning, resolution, selection, binding, and Runtime services.
+
+## AFDE-6.18 Codex Automation Bridge Production Adapter Binding (Unreleased)
+
+- Projected credential readiness into Runtime integration and bound the existing
+  `CodexAutomationBridge` as a concrete production adapter.
+- Preserved the legacy Execution Path and Runtime integration semantics.
+
+## AFDE-6.12 to AFDE-6.17 Synchronization and Consistency (Unreleased)
+
+- AFDE-6.17 repaired cross-platform path semantics in controlled execution.
+- AFDE-6.14 to AFDE-6.16 restored and aligned Capability Registry entries.
+- AFDE-6.12 and AFDE-6.13 synchronized project status and decisions.
+
+## AFDE-6.11 Production Adapter Runtime Event Stream Foundation (Unreleased)
+
+- Registered `CAP-PRODUCTIONADAPTERRUNTIMEEVENTSTREAM-0001` at M3 with an
+  instance-local `CREATED`, `OPEN`, `CLOSED` lifecycle and an immutable close
+  snapshot.
+
+## AFDE-6.10 Production Adapter Runtime Event Collection Foundation (Unreleased)
+
+- Registered `CAP-PRODUCTIONADAPTERRUNTIMEEVENTCOLLECTION-0001` at M3 with
+  synchronous, stateless, point-in-time event collection.
+
+## AFDE-6.9 Production Adapter Runtime Observation Foundation (Unreleased)
+
+- Registered `CAP-PRODUCTIONADAPTERRUNTIMEOBSERVATION-0001` at M3 with stateless
+  observation of one completed Worker execution result.
+
+## AFDE-6.8 PowerShell Merge Automation Standard Foundation (Unreleased)
+
+- Registered `CAP-POWERSHELLMERGEAUTOMATIONSTANDARD-0001` at M3 with a
+  fail-closed reference script for user-approved Merge Commits.
+
+## AFDE-6.7 Production Adapter Worker Execution Foundation (Unreleased)
+
+- Registered `CAP-PRODUCTIONADAPTERWORKEREXECUTION-0001` at M3 with a
+  Worker-facing boundary over the existing Runtime execution service.
+
 ## AFDE-6.6 Production Adapter Runtime Execution Foundation (Unreleased)
 
 - Registered `CAP-PRODUCTIONADAPTERRUNTIMEEXECUTION-0001` as implemented at

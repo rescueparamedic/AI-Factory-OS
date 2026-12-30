@@ -12,9 +12,9 @@
 
 ### Development Operations
 
-- `docs/development/AFDE_WORKFLOW_v1.md` — canonical Chat–Work–Codex Sprint
-  classification, collaboration roles, development process, and PowerShell
-  handoff
+- `docs/development/AFDE_WORKFLOW_v1.md` — canonical Sprint workflow:
+  Product Owner approvals, Claude implementation, review by risk grade, and
+  Git rules
 - `docs/standards/DOCUMENT_GOVERNANCE_STANDARD_v1.md` — document ownership,
   review, approval, synchronization, Git workflow, and collaboration
   governance
