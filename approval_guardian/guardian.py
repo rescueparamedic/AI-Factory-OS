@@ -4,8 +4,8 @@ from dataclasses import replace
 from pathlib import Path
 
 from .audit import ApprovalAuditLogger
-from .command_parser import CommandParseError, parse_commands
-from .context import build_context
+from .command_parser import CommandParseError, ParsedCommand, parse_commands, split_background
+from .context import EvaluationContext, build_context
 from .models import ApprovalDecision, ApprovalRequest, ApprovalResult
 from .rules import RuleMatch, classify
 
@@ -29,6 +29,7 @@ class ApprovalGuardian:
             audit_request = replace(request, cwd=str(context.cwd), branch=context.branch)
             commands = parse_commands(request.command)
             matches = [classify(command, context) for command in commands]
+            matches += self._background_matches(commands, context)
             selected = max(matches, key=lambda item: _PRECEDENCE[item.decision])
             normalized = " ; ".join(command.normalized for command in commands)
             result = self._result(selected, normalized)
@@ -66,6 +67,31 @@ class ApprovalGuardian:
                     requires_human=True,
                 )
         return result
+
+    @staticmethod
+    def _background_matches(
+        commands: list[ParsedCommand], context: EvaluationContext,
+    ) -> list[RuleMatch]:
+        """Judge both sides of a single & on top of the whole command.
+
+        These matches are only added, so they can tighten a decision but never
+        relax it.
+        """
+
+        matches: list[RuleMatch] = []
+        for command in commands:
+            pieces = split_background(command.raw)
+            if pieces == [command.raw]:
+                continue
+            matches.append(RuleMatch(
+                ApprovalDecision.ASK_USER, "medium", "AGV2-A999",
+                "A single & can start another command and requires user review.",
+            ))
+            for piece in pieces:
+                nested = parse_commands(piece)
+                matches += [classify(item, context) for item in nested]
+                matches += ApprovalGuardian._background_matches(nested, context)
+        return matches
 
     @staticmethod
     def _result(match: RuleMatch, normalized: str) -> ApprovalResult:

@@ -49,16 +49,23 @@ def test_unclosed_quote_fails_closed(tmp_path):
     ("git commit -m x 2>&1 & git push origin feature/test", ApprovalDecision.ASK_USER),
     ("git status & git push --force origin main", ApprovalDecision.DENY),
     ("pytest & git reset --hard", ApprovalDecision.DENY),
+    ("git status & python -m pytest -q", ApprovalDecision.ASK_USER),
+    ("python -m pytest -q &", ApprovalDecision.ASK_USER),
+    (r"git commit -m x \>&2>f git push origin feature/test", ApprovalDecision.ASK_USER),
+    ("git status `git push origin feature/x & git log x`", ApprovalDecision.DENY),
+    ("git commit -m `git reset --hard & git log x`", ApprovalDecision.DENY),
+    ("curl https://example.com/?a=1&token=abc", ApprovalDecision.DENY),
+    ('git status & cmd /c "git status & git reset --hard"', ApprovalDecision.DENY),
 ])
-def test_single_ampersand_separates_commands(tmp_path, command, expected):
+def test_single_ampersand_never_relaxes_a_decision(tmp_path, command, expected):
     assert evaluate(tmp_path, command).decision is expected
 
 
 @pytest.mark.parametrize("command", [
     "python -m pytest -q 2>&1",
-    "git status & python -m pytest -q",
     "git commit -m 'fix a & b'",
     'git commit -m "fix a & b"',
+    r"git commit -m fix\&test",
 ])
-def test_ampersand_does_not_block_safe_commands(tmp_path, command):
+def test_ampersand_that_is_not_an_operator_does_not_block_safe_commands(tmp_path, command):
     assert evaluate(tmp_path, command).decision is ApprovalDecision.AUTO_APPROVE

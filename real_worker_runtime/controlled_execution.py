@@ -18,6 +18,7 @@ from approval_guardian import (
     ApprovalDecision, ApprovalGuardian, ApprovalRequest, ApprovalResult,
 )
 from approval_guardian.audit import command_fingerprint, redact_command
+from approval_guardian.command_parser import literal_ampersands
 from approval_guardian.context import is_work_branch
 
 
@@ -128,7 +129,7 @@ class ControlledExecutionPolicy:
     def _file_write(self, request: ExecutionRequest) -> PolicyResult:
         raw = request.relative_path or ""
         candidate = Path(raw)
-        safe_repr = f"afde-controlled-file-write {raw}"
+        safe_repr = literal_ampersands(f"afde-controlled-file-write {raw}")
         if not raw or candidate.is_absolute() or PureWindowsPath(raw).is_absolute():
             return PolicyResult("DENY", "INVALID_PATH", "File path must be relative.", safe_repr)
         target = (self.root / candidate).resolve()
@@ -152,7 +153,7 @@ class ControlledExecutionPolicy:
 
     def _command(self, request: ExecutionRequest) -> PolicyResult:
         argv = request.argv
-        safe_repr = " ".join(argv)
+        safe_repr = literal_ampersands(" ".join(argv))
         if not argv or len(argv) > 20 or any(not isinstance(item, str) or not item or len(item) > 255 for item in argv):
             return PolicyResult("DENY", "INVALID_ARGV", "Command argv is invalid or unbounded.", safe_repr)
         lowered = tuple(item.lower() for item in argv)

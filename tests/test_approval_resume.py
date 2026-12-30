@@ -43,6 +43,7 @@ def pause_runtime(tmp_path: Path):
 def test_ask_user_persists_waiting_state_and_preserves_target(tmp_path):
     fixture, session, approval_id = pause_runtime(tmp_path)
     assert session.status == "waiting_approval"
+    assert "existing-file edit" in session.current_activity
     assert session.workers["development_worker"] == "waiting_approval"
     assert fixture.read_text(encoding="utf-8") == BASELINE
     record = RuntimeApprovalStore(tmp_path).load(approval_id)

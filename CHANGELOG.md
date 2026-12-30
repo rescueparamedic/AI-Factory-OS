@@ -12,8 +12,8 @@
   user approval, and tightened the two tests that expected an automatic push.
 - Limited automatic branch commands to creating a new work branch. Resetting a
   branch with `-B` or `-C`, or adding `--force`, now requires user approval.
-- Fixed Approval Guardian treating commands joined by a single `&` as one, which
-  let the second command go unevaluated.
+- Fixed Approval Guardian judging only the first of two commands joined by a
+  single `&`. Such a command now always requires approval or is denied.
 - Labelled a paused command as a command instead of a file edit.
 - Replaced the retired Chat, Work, Codex, and PowerShell stages with the
   approved workflow in the workflow and governance documents, and documented

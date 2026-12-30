@@ -43,8 +43,8 @@ Creating one, optionally from a start point, and committing on one are
 auto-approved. Resetting an existing branch (`-B`, `-C`) or adding options such
 as `--force` requires approval because it can discard work.
 
-No `git push` command is auto-approved, because a push publishes commits. A push
-hidden inside another program, such as `find -execdir`, is a known gap listed in
+No plain or chained `git push` command is auto-approved, because a push publishes
+commits. Forms that hide a push from the parser are known gaps listed in
 `TECH_DEBT.md`. Guardian denies
 `--force`, `-f`, `--force-with-lease`, and `--delete` or `:<branch>` for `main`
 and `master`. Other forced or deleting spellings require approval. Controlled
@@ -66,15 +66,19 @@ does not inspect content.
 
 ## Compound commands and wrappers
 
-The parser separates quote-aware `&&`, `||`, `&`, `;`, pipe, and newline
-chains. The `&` in a stream duplication such as `2>&1` is not a separator.
+The parser separates quote-aware `&&`, `||`, `;`, pipe, and newline chains.
 Every subcommand is evaluated. It unwraps `bash -c`, `sh -c`, `cmd /c`,
 `powershell -Command`, and `python -c`. A single denied subcommand denies the
 whole chain; otherwise a single approval requirement makes the whole chain
 `ASK_USER`.
 
+A single unquoted `&` always requires approval. The whole command and each side
+are judged, and the strictest result wins. The `&` in `2>&1` is not affected, and
+controlled execution marks an `&` inside a commit message or file name as text
+because it runs commands without a shell.
+
 Encoded commands, command substitution, and other policy-bypass forms are not
-auto-approved.
+auto-approved, except for the known gaps listed in `TECH_DEBT.md`.
 
 ## Audit and secrets
 

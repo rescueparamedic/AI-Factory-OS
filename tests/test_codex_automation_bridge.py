@@ -230,6 +230,32 @@ def test_commits_and_pushes_outside_work_branches_are_denied(tmp_path, monkeypat
     assert calls == []
 
 
+def test_ampersand_in_argument_text_does_not_stop_direct_execution(tmp_path, monkeypatch):
+    branch = "agent/bridge"
+    monkeypatch.setattr(
+        "real_worker_runtime.controlled_execution._git_branch", lambda root: branch,
+    )
+    calls = []
+    def runner(argv, **kwargs):
+        calls.append(argv)
+        return SimpleNamespace(returncode=0, stdout="ok\n", stderr="")
+    (tmp_path / "Q&A.md").write_text("ordinary\n")
+    bridge = CodexAutomationBridge(tmp_path, ControlledExecutor(tmp_path, runner=runner))
+    operations = [
+        action(tmp_path, "GIT_ADD", action_id="TA-add", branch=branch, target="paths", arguments={"paths": ["Q&A.md"]}),
+        action(tmp_path, "GIT_COMMIT", action_id="TA-commit", branch=branch, target="repository", arguments={"message": "docs: read & write"}),
+        action(tmp_path, "FILE_WRITE", action_id="TA-write", branch=branch, target="controlled_execution/Q&A.md"),
+        action(tmp_path, "FILE_READ", action_id="TA-read", branch=branch, target="Q&A.md", arguments={}),
+    ]
+    results = [bridge.execute(item, context(tmp_path, branch=branch)) for item in operations]
+    assert [item.status for item in results] == ["SUCCEEDED"] * 4
+    assert calls == [
+        ["git", "add", "--", "Q&A.md"], ["git", "commit", "-m", "docs: read & write"],
+    ]
+    assert (tmp_path / "controlled_execution" / "Q&A.md").is_file()
+    assert results[-1].evidence["content"] == "ordinary\n"
+
+
 @pytest.mark.parametrize(("branch", "target", "decision", "classification"), [
     ("agent/bridge", "agent/bridge", "ASK_USER", "WORK_BRANCH_PUSH"),
     ("feature/bridge", "feature/bridge", "ASK_USER", "WORK_BRANCH_PUSH"),
