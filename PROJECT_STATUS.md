@@ -827,12 +827,12 @@
 | Current Sprint | AFDE-6.23 Governance Synchronization |
 | Latest completed Capability | `CAP-PRODUCTIONADAPTERRUNTIMEEVENTSTREAM-0001` (`implemented`, `M3`) |
 | Registered Capabilities | 24 |
-| Current Baseline | `ed070f4d721a3362b88cb80e6d2ec49cd68eabe3` |
-| Current Scope | Credential-file reads, work-branch rules, push approval, and document synchronization; no new Capability |
+| Current Baseline | `e27038366e0428bf0f72e655a85100815dd025a9` |
+| Current Scope | Execution of AI-written files in controlled execution; no new Capability |
 
 ## 현재 진행
 
-- Complete the high-grade reviews of AFDE-6.23 and wait for the Product Owner's
+- Complete the high-grade reviews of AFDE-6.24 and wait for the Product Owner's
   merge approval.
 - Next candidate: the remaining executor safety gaps in `TECH_DEBT.md`. It needs
   its own approval.
