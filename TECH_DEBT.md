@@ -26,8 +26,8 @@
   sandbox and the repository tests. An AI worker cannot create links.
 - `git add` paths are checked as file names, but Git reads them as patterns, so
   `:(top)*`, `./`, or `*.txt` stages more files than the check saw. When the
-  workspace is a subfolder of a larger repository, that includes files outside
-  the workspace.
+  workspace is a subfolder of a larger repository, `:(top)*` includes files
+  outside the workspace.
 - Controlled execution removes only `OPENAI_API_KEY` from the environment of its
   commands. Other credentials set as environment variables are still passed on.
 

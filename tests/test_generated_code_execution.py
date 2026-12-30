@@ -244,7 +244,15 @@ def test_an_option_cannot_pose_as_a_script_path(workspace, marker, option):
     '"`-cprint(7*6)#/../controlled_execution/show.py"',
     "^-Wignore/../controlled_execution/show.py",
     "%OPTION%/../controlled_execution/show.py",
-], ids=["cmd escape", "PowerShell escape", "cmd escape without code", "cmd variable"])
+    '2>&1"-cprint(7*6)#/../controlled_execution/show.py"',
+    "2>&1-cprint(7*6)#/../controlled_execution/show.py",
+    "2>x' -cprint(7*6)#/../controlled_execution/show.py'",
+    "0<x' -cprint(7*6)#/../controlled_execution/show.py'",
+], ids=[
+    "cmd escape", "PowerShell escape", "cmd escape without code", "cmd variable",
+    "quoted after a redirection", "after a redirection", "after an output file",
+    "after an input file",
+])
 def test_guardian_does_not_approve_an_option_that_a_shell_uncovers(workspace, argument):
     (workspace / SANDBOX).mkdir()
     (workspace / SANDBOX / "show.py").write_text('print("x")\n')
@@ -351,7 +359,7 @@ def test_literal_generated_files_still_run(workspace):
     write(executor, f"{SANDBOX}/a/__init__.py", "")
     write(executor, f"{SANDBOX}/a/test_pass.py", LITERAL_TEST)
     write(executor, f"{SANDBOX}/a/test_fail.py", "def test_literal():\n    assert 'a' == 'b'\n")
-    write(executor, f"{SANDBOX}/show.py", 'print("안녕", 1, None)\n')
+    write(executor, f"{SANDBOX}/show.py", 'print("hello", 1, None)\n')
     passed = run(executor, [*PYTEST, f"{SANDBOX}/a/test_pass.py", "-q"])
     failed = run(executor, [*PYTEST, f"{SANDBOX}/a/test_fail.py::test_literal", "-q"])
     shown = run(executor, ["python", f"{SANDBOX}/show.py"])
@@ -359,6 +367,17 @@ def test_literal_generated_files_still_run(workspace):
     assert (failed["status"], failed["exit_code"]) == ("FAILED", 1)
     assert (shown["status"], shown["exit_code"]) == ("SUCCEEDED", 0)
     assert "added_arguments" not in passed
+
+
+def test_literal_text_outside_ascii_is_accepted(workspace):
+    """Only the decision is checked, because some consoles cannot print Korean."""
+
+    executor = ControlledExecutor(workspace)
+    write(executor, f"{SANDBOX}/show.py", 'print("안녕")\n')
+    result = executor.policy.classify(
+        ExecutionRequest.command_run(["python", f"{SANDBOX}/show.py"], "qa_worker", "x")
+    )
+    assert (result.decision, result.classification) == ("AUTO_APPROVE", "SAFE_SANDBOX_PYTHON")
 
 
 def test_repository_tests_run_while_the_sandbox_holds_other_code(workspace, marker):
