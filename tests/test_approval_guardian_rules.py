@@ -136,6 +136,10 @@ def test_every_work_branch_push_requires_the_user(tmp_path, branch):
     "git switch -c {prefix}/new>README.md",
     "git switch -c {prefix}/new <(git)",
     "git switch -c {prefix}/new $HOME",
+    "git switch -c {prefix}/new {{develop,-f}}",
+    "git checkout -b {prefix}/new {{-f,develop}}",
+    "git switch -c {prefix}/new %X%",
+    "git switch -c {prefix}/new *",
 ])
 def test_branch_commands_that_can_discard_work_require_the_user(tmp_path, prefix, command):
     result = ApprovalGuardian(tmp_path, audit=False).evaluate(ApprovalRequest(

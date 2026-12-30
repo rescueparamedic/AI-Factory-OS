@@ -20,7 +20,7 @@ class RuleMatch:
 DENY = ApprovalDecision.DENY
 ASK = ApprovalDecision.ASK_USER
 ALLOW = ApprovalDecision.AUTO_APPROVE
-_SHELL_SYNTAX = re.compile(r"[<>()|&;$`*?!\[\]\"'\\]")
+_SHELL_SYNTAX = re.compile(r"[<>(){}|&;$%`*?!\[\]\"'\\]")
 
 
 def classify(command: ParsedCommand, context: EvaluationContext) -> RuleMatch:

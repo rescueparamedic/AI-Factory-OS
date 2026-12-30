@@ -12,8 +12,11 @@
 - The development workflow, governance, merge, and approval documents describe
   the workflow approved by the Product Owner, and the records missing since
   AFDE-6.7 are filled in.
-- No new Capability, public contract, or schema change. The merge script is
-  unchanged.
+- Automatic branch commands are limited to creating a new work branch, and a
+  single `&` between commands always requires approval.
+- No new Capability, no breaking public contract change, and no schema change.
+  `ApprovalRequest` gains the optional field `runs_without_shell`. The merge
+  script is unchanged.
 
 ## AFDE-6.22 Governed Production Action Planning
 
