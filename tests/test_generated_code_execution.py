@@ -1,0 +1,268 @@
+"""AI-written files must not run without approval, however pytest or Python is called."""
+from base64 import b64encode
+from types import SimpleNamespace
+
+import pytest
+
+from real_worker_runtime.controlled_execution import (
+    ControlledExecutionPolicy, ControlledExecutor, ExecutionRequest,
+)
+
+
+SANDBOX = "controlled_execution"
+PYTEST = ["python", "-m", "pytest"]
+LITERAL_TEST = "def test_literal():\n    assert 42 == 42\n"
+
+
+@pytest.fixture
+def workspace(tmp_path):
+    root = tmp_path / "workspace"
+    root.mkdir()
+    return root
+
+
+@pytest.fixture
+def marker(tmp_path):
+    return tmp_path / "generated-code-ran.txt"
+
+
+def write(executor, path, content):
+    result = executor.execute(
+        ExecutionRequest.file_write(path, content, "development_worker", "generated file")
+    )
+    assert result["status"] == "SUCCEEDED", result
+    return result
+
+
+def run(executor, argv):
+    return executor.execute(ExecutionRequest.command_run(argv, "qa_worker", "generated run"))
+
+
+def code(marker):
+    return f"import pathlib\npathlib.Path({str(marker)!r}).write_text('ran')\n"
+
+
+def doctest_text(marker):
+    return f">>> import pathlib\n>>> _ = pathlib.Path({str(marker)!r}).write_text('ran')\n"
+
+
+def utf7_script(marker, header):
+    """Look like one print call when read as UTF-8, but run code when read as UTF-7."""
+
+    def encode(text):
+        return "".join(
+            char if char.isalnum()
+            else "+" + b64encode(char.encode("utf-16-be")).decode().rstrip("=") + "-"
+            for char in text
+        )
+
+    hidden = code(marker).strip().replace("\n", ";")
+    return header + 'print("' + encode('");' + hidden + ';print("') + '")\n'
+
+
+def direct(marker):
+    return {f"{SANDBOX}/a/test_a.py": code(marker) + LITERAL_TEST}
+
+
+BLOCKED = {
+    "test file": (direct, [f"{SANDBOX}/a/test_a.py"]),
+    "node id": (direct, [f"{SANDBOX}/a/test_a.py::test_literal"]),
+    "parent segments": (direct, [f"tests/../{SANDBOX}/a/test_a.py"]),
+    "second target": (direct, ["tests/test_ok.py", f"{SANDBOX}/a/test_a.py"]),
+    "different case": (
+        lambda m: {"Controlled_Execution/a/test_a.py": code(m) + LITERAL_TEST},
+        ["Controlled_Execution/a/test_a.py"],
+    ),
+    "folder": (
+        lambda m: {f"{SANDBOX}/a/tests/test_a.py": code(m) + LITERAL_TEST},
+        [f"{SANDBOX}/a/tests"],
+    ),
+    "text file": (
+        lambda m: {f"{SANDBOX}/tests/notes.txt": doctest_text(m)},
+        [f"{SANDBOX}/tests/notes.txt"],
+    ),
+    "text file that also reads as a literal test": (
+        lambda m: {
+            f"{SANDBOX}/tests/notes.txt":
+                f'def test_literal():\n    assert """\n{doctest_text(m)}"""\n',
+        },
+        [f"{SANDBOX}/tests/notes.txt"],
+    ),
+    "argument file": (
+        lambda m: {**direct(m), f"{SANDBOX}/tests/args.txt": f"{SANDBOX}/a/test_a.py\n"},
+        [f"@{SANDBOX}/tests/args.txt"],
+    ),
+    "conftest beside a literal test": (
+        lambda m: {f"{SANDBOX}/a/conftest.py": code(m), f"{SANDBOX}/a/test_a.py": LITERAL_TEST},
+        [f"{SANDBOX}/a/test_a.py"],
+    ),
+    "conftest above a literal test": (
+        lambda m: {f"{SANDBOX}/conftest.py": code(m), f"{SANDBOX}/a/b/test_a.py": LITERAL_TEST},
+        [f"{SANDBOX}/a/b/test_a.py"],
+    ),
+    "package beside a literal test": (
+        lambda m: {f"{SANDBOX}/a/__init__.py": code(m), f"{SANDBOX}/a/test_a.py": LITERAL_TEST},
+        [f"{SANDBOX}/a/test_a.py"],
+    ),
+    "imported helper": (
+        lambda m: {
+            f"{SANDBOX}/a/helper.py": code(m),
+            f"{SANDBOX}/a/test_a.py": "import helper\n" + LITERAL_TEST,
+        },
+        [f"{SANDBOX}/a/test_a.py"],
+    ),
+    "default argument": (
+        lambda m: {
+            f"{SANDBOX}/a/test_a.py":
+                f"def test_literal(x=open({str(m)!r}, 'w')):\n    assert 1 == 1\n",
+        },
+        [f"{SANDBOX}/a/test_a.py"],
+    ),
+    "decorator": (
+        lambda m: {
+            f"{SANDBOX}/a/test_a.py":
+                f"@print(open({str(m)!r}, 'w'))\ndef test_literal():\n    assert 1 == 1\n",
+        },
+        [f"{SANDBOX}/a/test_a.py"],
+    ),
+    "return annotation": (
+        lambda m: {
+            f"{SANDBOX}/a/test_a.py":
+                f"def test_literal() -> open({str(m)!r}, 'w'):\n    assert 1 == 1\n",
+        },
+        [f"{SANDBOX}/a/test_a.py"],
+    ),
+    "assertion message": (
+        lambda m: {
+            f"{SANDBOX}/a/test_a.py":
+                f"def test_literal():\n    assert 1 == 2, open({str(m)!r}, 'w')\n",
+        },
+        [f"{SANDBOX}/a/test_a.py"],
+    ),
+}
+
+
+@pytest.mark.parametrize("name", BLOCKED)
+def test_generated_code_is_not_run_by_pytest(workspace, marker, name):
+    files, targets = BLOCKED[name]
+    (workspace / "tests").mkdir()
+    (workspace / "tests" / "test_ok.py").write_text(LITERAL_TEST)
+    executor = ControlledExecutor(workspace)
+    for path, content in files(marker).items():
+        write(executor, path, content)
+    result = run(executor, [*PYTEST, *targets, "-q"])
+    assert not marker.exists()
+    assert result["status"] == "DENIED"
+
+
+@pytest.mark.parametrize("files", [
+    lambda m: {f"{SANDBOX}/test_a.py": code(m) + LITERAL_TEST},
+    lambda m: {f"{SANDBOX}/conftest.py": code(m), f"{SANDBOX}/test_a.py": LITERAL_TEST},
+    lambda m: {f"{SANDBOX}/test_notes.txt": doctest_text(m)},
+    lambda m: {"Controlled_Execution/a/test_a.py": code(m) + LITERAL_TEST},
+], ids=["test file", "conftest", "text file", "different case"])
+def test_a_run_without_a_target_skips_generated_files(workspace, marker, files):
+    """Without a testpaths setting pytest would otherwise collect the sandbox."""
+
+    (workspace / "test_project.py").write_text(LITERAL_TEST)
+    executor = ControlledExecutor(workspace)
+    for path, content in files(marker).items():
+        write(executor, path, content)
+    result = run(executor, [*PYTEST, "-q"])
+    assert not marker.exists()
+    assert result["status"] == "SUCCEEDED", result
+    assert "1 passed" in result["stdout"]
+    assert result["argv"] == [*PYTEST, "-q"]
+    assert result["added_arguments"]
+
+
+def test_a_workspace_below_a_tests_folder_does_not_allow_every_target(tmp_path, marker):
+    root = tmp_path / "tests" / "workspace"
+    root.mkdir(parents=True)
+    executor = ControlledExecutor(root)
+    write(executor, f"{SANDBOX}/test_a.py", code(marker) + LITERAL_TEST)
+    result = run(executor, [*PYTEST, ".", "-q"])
+    assert not marker.exists()
+    assert result["policy_classification"] == "UNSAFE_PYTEST_ARGUMENT"
+
+
+@pytest.mark.parametrize("argument", [
+    "@args.txt", "@data/tests/args.txt", f"{SANDBOX}/a/test_a.py[/../../../tests/test_ok.py",
+])
+def test_arguments_that_pytest_reads_differently_are_denied(workspace, argument):
+    policy = ControlledExecutionPolicy(workspace)
+    result = policy.classify(ExecutionRequest.command_run([*PYTEST, argument], "qa_worker", "x"))
+    assert (result.decision, result.classification) == ("DENY", "UNSAFE_PYTEST_ARGUMENT")
+
+
+@pytest.mark.parametrize("header", [
+    "# coding: utf-7\n", "# -*- coding=utf-7 -*-\n", "#\n# coding: utf-7\n",
+    "\r# coding: utf-7\n",
+], ids=["first line", "emacs style", "second line", "after a carriage return"])
+def test_an_encoding_declaration_cannot_hide_code(workspace, marker, header):
+    executor = ControlledExecutor(workspace)
+    write(executor, f"{SANDBOX}/hidden.py", utf7_script(marker, header))
+    result = run(executor, ["python", f"{SANDBOX}/hidden.py"])
+    assert not marker.exists()
+    assert result["status"] == "DENIED"
+
+
+def test_a_declared_encoding_is_refused_even_for_literal_content(workspace):
+    executor = ControlledExecutor(workspace)
+    write(executor, f"{SANDBOX}/show.py", '# coding: utf-7\nprint("x")\n')
+    assert run(executor, ["python", f"{SANDBOX}/show.py"])["status"] == "DENIED"
+
+
+@pytest.mark.parametrize("module,script", [
+    ("linecache", 'print("\\d")\n'), ("traceback", 'print("\\ud800")\n'),
+], ids=["warning", "error"])
+def test_a_print_script_cannot_load_a_generated_module(workspace, marker, module, script):
+    executor = ControlledExecutor(workspace)
+    write(executor, f"{SANDBOX}/{module}.py", code(marker))
+    write(executor, f"{SANDBOX}/show.py", script)
+    result = run(executor, ["python", f"{SANDBOX}/show.py"])
+    assert not marker.exists()
+    assert result["status"] == "DENIED"
+
+
+def test_literal_generated_files_still_run(workspace):
+    executor = ControlledExecutor(workspace)
+    write(executor, f"{SANDBOX}/a/__init__.py", "")
+    write(executor, f"{SANDBOX}/a/test_pass.py", LITERAL_TEST)
+    write(executor, f"{SANDBOX}/a/test_fail.py", "def test_literal():\n    assert 'a' == 'b'\n")
+    write(executor, f"{SANDBOX}/show.py", 'print("안녕", 1, None)\n')
+    passed = run(executor, [*PYTEST, f"{SANDBOX}/a/test_pass.py", "-q"])
+    failed = run(executor, [*PYTEST, f"{SANDBOX}/a/test_fail.py::test_literal", "-q"])
+    shown = run(executor, ["python", f"{SANDBOX}/show.py"])
+    assert (passed["status"], passed["exit_code"]) == ("SUCCEEDED", 0)
+    assert (failed["status"], failed["exit_code"]) == ("FAILED", 1)
+    assert (shown["status"], shown["exit_code"]) == ("SUCCEEDED", 0)
+    assert "added_arguments" not in passed
+
+
+def test_repository_tests_run_while_the_sandbox_holds_other_code(workspace, marker):
+    (workspace / "tests").mkdir()
+    (workspace / "tests" / "test_ok.py").write_text("import os\n" + LITERAL_TEST)
+    executor = ControlledExecutor(workspace)
+    write(executor, f"{SANDBOX}/conftest.py", code(marker))
+    result = run(executor, [*PYTEST, "tests/test_ok.py", "-q"])
+    assert (result["status"], result["exit_code"]) == ("SUCCEEDED", 0)
+    assert not marker.exists()
+
+
+def test_commands_do_not_receive_the_provider_key(workspace, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "not-a-real-key")
+    monkeypatch.setenv("AFDE_PROBE", "kept")
+    received = []
+
+    def runner(argv, **kwargs):
+        received.append(kwargs["env"])
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    executor = ControlledExecutor(workspace, runner=runner)
+    for argv in (["python", "--version"], [*PYTEST, "-q"], ["git", "status", "--short"]):
+        assert run(executor, argv)["status"] == "SUCCEEDED"
+    assert len(received) == 3
+    for environment in received:
+        assert "OPENAI_API_KEY" not in {name.upper() for name in environment}
+        assert environment["AFDE_PROBE"] == "kept"

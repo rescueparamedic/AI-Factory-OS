@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-import ast
 from datetime import datetime
 from enum import Enum
 from hashlib import sha256
 import json
+import os
 from pathlib import Path, PureWindowsPath
 import re
 import subprocess
@@ -20,13 +20,18 @@ from approval_guardian import (
 from approval_guardian.audit import command_fingerprint, redact_command
 from approval_guardian.context import is_work_branch
 
+from .generated_code import (
+    SAFE_EXECUTION_DIR, in_sandbox, is_runnable_script, is_runnable_test,
+    sandbox_directories,
+)
 
-SAFE_EXECUTION_DIR = "controlled_execution"
+
 _TEXT_SUFFIXES = {".py", ".md", ".txt", ".json", ".yaml", ".yml"}
 _SECRET_NAMES = {".env", "credentials.json", "id_rsa", "id_ed25519"}
 _SHELLS = {"powershell", "powershell.exe", "pwsh", "cmd", "cmd.exe", "bash", "sh"}
 _NETWORK = {"curl", "curl.exe", "wget", "ssh", "scp", "ftp", "invoke-webrequest"}
 _META = {"|", "||", "&&", ";", ">", ">>", "<"}
+_PYTEST = ("python", "-m", "pytest")
 
 
 class ActionType(str, Enum):
@@ -183,15 +188,18 @@ class ControlledExecutionPolicy:
             if is_work_branch(branch) and argv[3] == branch:
                 return PolicyResult("ASK_USER", "WORK_BRANCH_PUSH", "Publishing the exact current work branch requires approval.", safe_repr)
             return PolicyResult("DENY", "PROTECTED_OR_MISMATCHED_PUSH", "Push must target the exact current work branch.", safe_repr)
-        if len(argv) >= 3 and lowered[:3] == ("python", "-m", "pytest"):
-            if all(_safe_pytest_arg(item, self.root) for item in argv[3:]):
-                return PolicyResult("AUTO_APPROVE", "SAFE_PYTEST", "Allowlisted bounded pytest command.", safe_repr)
-            return PolicyResult("DENY", "UNSAFE_PYTEST_ARGUMENT", "pytest argument is outside the bounded allowlist.", safe_repr)
+        if lowered[:3] == _PYTEST:
+            if not all(_safe_pytest_arg(item, self.root) for item in argv[3:]):
+                return PolicyResult("DENY", "UNSAFE_PYTEST_ARGUMENT", "pytest argument is outside the bounded allowlist.", safe_repr)
+            generated = [item for item in _pytest_targets(argv, self.root) if in_sandbox(item, self.root)]
+            if not all(is_runnable_test(item, self.root) for item in generated):
+                return PolicyResult("DENY", "GENERATED_CODE_EXECUTION", "Tests in the execution sandbox run only while every Python file there is limited to literal values.", safe_repr)
+            return PolicyResult("AUTO_APPROVE", "SAFE_PYTEST", "Allowlisted bounded pytest command.", safe_repr)
         if len(argv) == 2 and lowered[0] == "python":
             script = Path(argv[1])
             target = (self.root / script).resolve() if not script.is_absolute() else script.resolve()
             sandbox = self.root / SAFE_EXECUTION_DIR
-            if script.suffix.lower() == ".py" and _inside(target, sandbox.resolve()) and target.is_file() and _safe_python_script(target):
+            if script.suffix.lower() == ".py" and _inside(target, sandbox.resolve()) and target.is_file() and is_runnable_script(target, self.root):
                 return PolicyResult("AUTO_APPROVE", "SAFE_SANDBOX_PYTHON", "Allowlisted workspace-contained Python script.", safe_repr, str(target))
         if lowered[0] == "git":
             return PolicyResult("DENY", "UNSUPPORTED_EXECUTABLE", "Git command is outside the bounded automation allowlist.", safe_repr)
@@ -350,11 +358,12 @@ class ControlledExecutor:
 
     def _run_command(self, request: ExecutionRequest, policy: PolicyResult) -> dict[str, Any]:
         started = datetime.now().astimezone(); clock = monotonic(); timed_out = False
-        execution_argv = list(request.argv) if request.argv and request.argv[0].lower() == 'git' else [sys.executable, *request.argv[1:]]
+        added_arguments = _skip_generated_files(request.argv, self.root)
+        execution_argv = list(request.argv) if request.argv and request.argv[0].lower() == 'git' else [sys.executable, *request.argv[1:], *added_arguments]
         try:
             completed = self.runner(
                 execution_argv, cwd=self.root, capture_output=True, text=True,
-                timeout=self.timeout_seconds, shell=False,
+                timeout=self.timeout_seconds, shell=False, env=_command_environment(),
             )
             exit_code = int(completed.returncode); stdout = completed.stdout or ""; stderr = completed.stderr or ""
         except subprocess.TimeoutExpired as exc:
@@ -365,6 +374,7 @@ class ControlledExecutor:
             "completed_at": completed_at.isoformat(timespec="seconds"),
             "duration_ms": int((monotonic() - clock) * 1000), "exit_code": exit_code,
             "timed_out": timed_out, "stdout": _sanitize(stdout), "stderr": _sanitize(stderr),
+            **({"added_arguments": added_arguments} if added_arguments else {}),
         }
 
     def _base(
@@ -500,30 +510,35 @@ def _contains_secret(content: str) -> bool:
     return bool(re.search(r"(?i)(authorization\s*:\s*bearer|api[_-]?key\s*[=:]|\bsk-[A-Za-z0-9_-]{8,})", content))
 
 
-def _safe_python_script(path: Path) -> bool:
-    """MVP executable profile: one or more print calls with literal scalar arguments."""
-    try:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, SyntaxError):
-        return False
-    if not tree.body:
-        return False
-    for statement in tree.body:
-        if not isinstance(statement, ast.Expr) or not isinstance(statement.value, ast.Call):
-            return False
-        call = statement.value
-        if not isinstance(call.func, ast.Name) or call.func.id != "print" or call.keywords:
-            return False
-        if not all(isinstance(argument, ast.Constant) and isinstance(argument.value, (str, int, float, bool, type(None))) for argument in call.args):
-            return False
-    return True
-
-
 def _safe_pytest_arg(value: str, root: Path) -> bool:
     if value in {"-q", "-x", "--disable-warnings"} or value.startswith("--maxfail=") and value[10:].isdigit(): return True
-    if value.startswith("-") or any(item in value for item in _META): return False
-    target = (root / value.split("::", 1)[0]).resolve()
-    return _inside(target, root) and (target.suffix == ".py" or "tests" in target.parts)
+    # pytest reads more arguments from an @file and cuts a path at "[".
+    if value.startswith(("-", "@")) or "[" in value.split("::", 1)[0]: return False
+    if any(item in value for item in _META): return False
+    target = _pytest_target(value, root)
+    return _inside(target, root) and (target.suffix == ".py" or "tests" in target.relative_to(root).parts)
+
+
+def _pytest_target(value: str, root: Path) -> Path:
+    return (root / value.split("::", 1)[0]).resolve()
+
+
+def _pytest_targets(argv: tuple[str, ...], root: Path) -> list[Path]:
+    return [_pytest_target(item, root) for item in argv[3:] if not item.startswith("-")]
+
+
+def _skip_generated_files(argv: tuple[str, ...], root: Path) -> list[str]:
+    """Keep a pytest run over repository tests from also collecting the sandbox."""
+
+    if tuple(item.lower() for item in argv[:3]) != _PYTEST:
+        return []
+    if any(in_sandbox(item, root) for item in _pytest_targets(argv, root)):
+        return []
+    return [f"--ignore={directory}" for directory in sandbox_directories(root)]
+
+
+def _command_environment() -> dict[str, str]:
+    return {name: value for name, value in os.environ.items() if name.upper() != "OPENAI_API_KEY"}
 
 
 def _safe_git_path(value: str, root: Path) -> bool:
