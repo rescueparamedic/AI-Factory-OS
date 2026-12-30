@@ -46,6 +46,12 @@ def parse_commands(command: str) -> list[ParsedCommand]:
     return parsed
 
 
+def split_background(command: str) -> list[str]:
+    """Split on a single unquoted &, which can start another command."""
+
+    return _split_chained(command, {"&"})
+
+
 def _parse_segment(segment: str) -> list[ParsedCommand]:
     text = segment.strip()
     if not text:
@@ -75,14 +81,18 @@ def _parse_segment(segment: str) -> list[ParsedCommand]:
     return [ParsedCommand(raw=text, normalized=normalized, tokens=tokens)]
 
 
-def _split_chained(command: str) -> list[str]:
+def _split_chained(command: str, operators: set[str] = _CHAIN_OPERATORS) -> list[str]:
     segments: list[str] = []
     current: list[str] = []
     quote: str | None = None
     escaped = False
+    redirecting = False
     index = 0
     while index < len(command):
         char = command[index]
+        # In 2>&1 the ampersand names a stream instead of starting a command.
+        names_stream = redirecting and command[index + 1 : index + 2] in set("0123456789-")
+        redirecting = char == ">" and quote is None and not escaped
         if escaped:
             current.append(char)
             escaped = False
@@ -104,7 +114,7 @@ def _split_chained(command: str) -> list[str]:
         if quote is None:
             pair = command[index : index + 2]
             operator = pair if pair in {"&&", "||"} else char
-            if operator in _CHAIN_OPERATORS:
+            if operator in operators and not (operator == "&" and names_stream):
                 segments.append("".join(current))
                 current = []
                 index += len(operator)

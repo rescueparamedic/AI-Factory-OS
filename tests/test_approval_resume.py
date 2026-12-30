@@ -1,6 +1,7 @@
 import json
 from hashlib import sha256
 from pathlib import Path
+import subprocess
 
 import pytest
 
@@ -42,6 +43,7 @@ def pause_runtime(tmp_path: Path):
 def test_ask_user_persists_waiting_state_and_preserves_target(tmp_path):
     fixture, session, approval_id = pause_runtime(tmp_path)
     assert session.status == "waiting_approval"
+    assert "existing-file edit" in session.current_activity
     assert session.workers["development_worker"] == "waiting_approval"
     assert fixture.read_text(encoding="utf-8") == BASELINE
     record = RuntimeApprovalStore(tmp_path).load(approval_id)
@@ -234,3 +236,44 @@ def test_cli_show_reject_and_approve_paths(tmp_path, monkeypatch, capsys):
     output = json.loads(capsys.readouterr().out)
     assert output["status"] == "completed"
     assert other_fixture.read_text() == APPROVED
+
+
+def test_approved_push_is_labelled_as_a_command_and_never_published(tmp_path, monkeypatch):
+    remote, repo = tmp_path / "remote.git", tmp_path / "repo"
+
+    def git(cwd, *args):
+        return subprocess.run(
+            ["git", *args], cwd=cwd, capture_output=True, text=True, check=True,
+        ).stdout.strip()
+
+    git(tmp_path, "init", "-q", "--bare", str(remote))
+    git(tmp_path, "init", "-q", str(repo))
+    git(repo, "checkout", "-q", "-b", "agent/test")
+    git(repo, "remote", "add", "origin", str(remote))
+    (repo / "README.md").write_text("ready to publish\n", encoding="utf-8")
+    git(repo, "add", "README.md")
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "c")
+
+    def request_push(marker, output, base, root, session_id):
+        output["actions"] = [{
+            **base, "action_id": f"TA-{session_id}-push",
+            "action_type": "GIT_PUSH_FEATURE", "purpose": "publish",
+            "target": "agent/test", "arguments": {}, "preconditions": {},
+        }]
+        return output
+
+    monkeypatch.setattr(
+        "real_worker_runtime.provider_bridge._mock_development_action", request_push,
+    )
+    session = RealWorkerRuntime(repo).run(
+        "[tool-action-ask] publish", live=False, enable_controlled_execution=True,
+    )
+    assert session.status == "waiting_approval"
+    assert "command" in session.current_activity
+    assert "file edit" not in session.current_activity
+    assert "not run automatically" in session.current_activity
+    result = RealWorkerRuntime(repo).approval_approve(
+        session.pending_approval["approval_request_id"]
+    )
+    assert result.status == "failed"
+    assert git(remote, "for-each-ref") == ""

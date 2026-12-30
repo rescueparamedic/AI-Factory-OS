@@ -24,6 +24,20 @@ The reference script requires `-WorkAuditPassed`, `-ChatMergePassed`, and
 perform, infer, or replace any approval. The script must not be invoked by CI,
 a background service, Runtime, Application, Provider, or automatic approval.
 
+### Transition Since AFDE-6.23
+
+The Work Audit and Chat Merge stages are retired by
+`docs/development/AFDE_WORKFLOW_v1.md`, but the reference script still requires
+their switches. A switch must never assert a review that did not happen, so the
+script is not used for work reviewed under the new workflow until its switches
+are replaced by records of the reviewed commit, the reviewer, and the result.
+
+Until then, an approved merge is performed directly with
+`gh pr merge --merge --match-head-commit <approved SHA>` after the same
+fail-closed checks: repository, PR state, base and head branches, base and head
+SHAs, mergeability, terminal CI, the reviews for the risk grade, a clean
+working tree, and explicit Product Owner approval of that exact commit.
+
 ## Input Contract
 
 `scripts/Invoke-AfdeMergeAutomation.ps1` accepts:

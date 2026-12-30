@@ -1,5 +1,69 @@
 # Technical Debt
 
+## AFDE-6.23 Governance Synchronization
+
+Candidates for AFDE-6.24 executor safety:
+
+- Controlled execution auto-approves a new Python file in its sandbox folder and
+  a pytest run over it. The content is not reviewed, and the child process
+  inherits the full environment. AI-written code can therefore run without
+  approval once a live provider is enabled.
+- File reads return at most the first 4,000 characters without saying that the
+  content was cut, and the `GIT_DIFF` action runs only `git diff --check`, so a
+  reviewer inside the product would not see the change itself.
+- Output redaction does not mask JSON-style keys such as `"api_key": "..."`.
+- Approval Guardian sends any command whose text contains `production`,
+  `release`, or `deploy` to approval, including reads of such paths.
+- The write policy in `real_worker_runtime/controlled_execution.py` and the read
+  rule in `approval_guardian/rules.py` keep their own, narrower credential
+  lists.
+- `.gitignore` covers `.env`, `*.key`, and `*.pem`, but not other `.env`
+  variants or `settings.json`.
+
+Other open items:
+
+- The controlled executor cannot resume an approved push. Approving one ends the
+  session as failed, so the approval should not be offered until resuming works.
+- Approval Guardian judges read-only commands and `git fetch` by their first
+  words, so options that run or write something are auto-approved. Examples are
+  `find -execdir`, `find -delete`, `rg --pre`, `git log --output`,
+  `git fetch --upload-pack`, and a `git fetch` refspec that overwrites a local
+  branch.
+- Approval Guardian does not recognize process substitution `<( )` and `>( )` or
+  a PowerShell `( )` expression. It also misses a command inside backticks that
+  contain `&&`, `||`, `;`, `|`, or a line break, because the text is split before
+  the backtick check.
+- Approval Guardian ignores redirection, so an auto-approved command such as
+  `git status > <file>` can overwrite a file.
+- `git -C <path>` and `git -c <key=value>` hide the subcommand from the push
+  rules, so a forced or protected push written that way asks instead of being
+  denied. The Sprint Auto Runner's protected-branch check also misses
+  `refs/heads/<branch>`.
+- The command parser follows POSIX quoting. A shell with other rules, such as
+  `cmd.exe` with single quotes, can split the same text differently.
+- `PROTECTED_BRANCHES` lists `main` and `master` but not `develop`, and
+  controlled execution stages files on any branch.
+- The credential rule judges names only. Backups such as `settings.json.bak` and
+  names such as `tokens.json` match no name, suffix, or fragment in it and are
+  still readable.
+- The merge script still requires the retired Work and Chat switches. Replacing
+  them with reviewed commit, reviewer, and result records is separate work, as
+  is GitHub branch protection for `develop`.
+
+## AFDE-6.18 to AFDE-6.22 Production Path
+
+- The path from planning to the final result is not connected to the CLI,
+  Desktop, or operator surfaces.
+- No production `RuntimeExecutionAuthorityProvider` exists; only tests supply
+  one. Live external execution is `NOT_VERIFIED`.
+- `RealWorkerRuntime` and the governed production path have not converged.
+- Production action planning supports one read-only action per request.
+
+## AFDE-6.11 Production Adapter Runtime Event Stream Foundation
+
+- The stream is synchronous and local to one instance. Subscription, publishing,
+  persistence, replay, and concurrency orchestration remain excluded.
+
 ## AFDE-6.10 Production Adapter Runtime Event Collection Foundation
 
 - Collection is one explicit synchronous call over caller-supplied events. It

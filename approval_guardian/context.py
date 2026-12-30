@@ -8,6 +8,8 @@ from .models import ApprovalRequest
 
 
 PROTECTED_BRANCHES = frozenset({"main", "master"})
+# New work uses agent/*; feature/* stays recognized for earlier branches.
+WORK_BRANCH_PREFIXES = ("agent/", "feature/")
 
 
 @dataclass(frozen=True)
@@ -51,8 +53,8 @@ def path_is_inside_repository(path: str, context: EvaluationContext) -> bool:
     return _is_relative_to(resolved, context.repository_root)
 
 
-def is_feature_branch(branch: str | None) -> bool:
-    return bool(branch and branch.startswith("feature/"))
+def is_work_branch(branch: str | None) -> bool:
+    return bool(branch and branch.startswith(WORK_BRANCH_PREFIXES))
 
 
 def _git_value(root: Path, arguments: list[str]) -> str | None:

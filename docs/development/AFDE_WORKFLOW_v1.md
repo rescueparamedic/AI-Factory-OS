@@ -2,120 +2,81 @@
 
 ## Standard Sprint Workflow
 
-Chat classifies every Sprint before implementation begins. The classification
-determines whether Work is required.
-
-### General Sprint
-
-General Sprints include:
-
-- extension of an existing Capability;
-- Adapter or Provider implementation;
-- UI, Presenter, or Projection work;
-- Repository implementation that preserves the existing Contract;
-- Persistence, tests, bug fixes, and documentation changes.
-
-The default workflow is:
+Effective from AFDE-6.23 (`AD-AFDE-6.23-001`), every Sprint follows one path:
 
 ```text
-Chat
+Product Owner approves the Sprint plan
 ↓
-Codex
+Claude designs, implements, tests, commits, pushes, and opens the PR
 ↓
-Chat
+Review by risk grade
 ↓
-PowerShell
+Product Owner reads the result and approves the merge
+↓
+Merge Commit into develop
 ```
 
-Work is not used for a General Sprint.
-
-### Architecture Sprint
-
-Architecture Sprints include:
-
-- Runtime or Architecture changes;
-- Public Contract or Repository Contract changes;
-- a new Layer;
-- Build vs Buy decisions;
-- Open Source research;
-- large-scale refactoring.
-
-The workflow is:
-
-```text
-Chat
-↓
-Work
-↓
-Codex
-↓
-Chat
-↓
-PowerShell
-```
-
-Work is required only for the bounded audit or architecture review that
-justifies the implementation direction.
+One plan approval covers the work inside that plan: design, edits, tests,
+commits, pushes to an `agent/*` branch, and the pull request. It never covers
+the merge.
 
 ## Collaboration Roles
 
-### Chat
+| Role | Responsibility |
+| --- | --- |
+| Product Owner | Approves the plan, any scope or cost change, and every merge |
+| Claude | Audits, designs, implements, tests, commits, pushes, and reports |
+| Independent Claude session | Reviews without the implementation conversation |
+| Codex | Reviews read-only; it does not edit, commit, push, or merge |
 
-Chat:
+These are development roles. The roles of AI workers inside the product are a
+separate decision and are not defined here.
 
-- classifies the Sprint;
-- decides whether Work is required;
-- generates the Codex prompt;
-- reviews the result;
-- decides whether to approve merge.
+## Review by Risk Grade
 
-### Work
+| Grade | Applies to | Required review |
+| --- | --- | --- |
+| Low | Documentation and simple fixes | CI |
+| Normal | Ordinary features | CI and an independent Claude session |
+| High | Security, approval, executor, or merge rules, in code or in documents | CI, an independent Claude session, and a Codex read-only review |
 
-Work is used only for:
+- When the grade is unclear, the higher grade applies.
+- Each review result names the reviewer, the reviewed commit, and the outcome.
+  A later commit is reviewed again to the extent of what it changed.
+- A review that did not run is reported as not run. It is never recorded as
+  passed.
+- Codex reviews use the Product Owner's existing subscription in a read-only
+  sandbox. Paid API access is not used without separate approval, and API keys
+  are removed from the environment of the review process.
 
-- Repository Audit;
-- Existing Capability Audit;
-- Open Source Audit;
-- Architecture Audit;
-- Architecture Review.
+## Stop and Ask
 
-Work does not implement, test, build, merge, synchronize `develop`, or clean
-branches. It is not used for a General Sprint.
+Claude stops and asks the Product Owner when:
 
-### Codex
-
-Codex:
-
-- implements the approved Sprint scope;
-- runs tests and required validation;
-- runs repository-defined builds;
-- provides the final implementation report.
-
-### PowerShell
-
-After Chat approves merge, PowerShell:
-
-- merges the approved pull request;
-- synchronizes local `develop`;
-- removes completed local and remote feature branches as authorized.
-
-PowerShell does not replace Chat classification or approval, Work audits, or
-Codex implementation and validation.
+- work would leave the approved plan or change the technology stack;
+- a cost, paid service, secret key, or production account is needed;
+- the branch or commit differs from the approved one;
+- a large deletion or a protected path is involved;
+- a verification failure cannot be resolved; or
+- a merge, release, or deployment is the next step.
 
 ## Development Process
 
-1. Chat receives the Sprint request and classifies it.
-2. For a General Sprint, Chat sends the generated prompt directly to Codex.
-3. For an Architecture Sprint, Work completes only the required audits or
-   review, then Chat sends the bounded implementation prompt to Codex.
-4. Codex implements, tests, builds, pushes the feature branch, and reports.
-5. Chat reviews scope, diff, validation, and pull-request checks and decides
-   whether merge is approved.
-6. Only after that approval, PowerShell performs merge, `develop`
-   synchronization, and authorized branch cleanup.
+1. Claude confirms that local and remote `develop` match and the working tree
+   is clean, then creates one `agent/*` branch for the Sprint.
+2. Claude implements the approved scope with tests and runs the full suite.
+3. Claude checks the outgoing commits for secrets before every push, because
+   the repository is public and a push publishes immediately.
+4. Claude opens a pull request targeting `develop`.
+5. The reviews for the risk grade run, and confirmed findings are fixed.
+6. Claude reports the result and stops.
+7. After the Product Owner approves that exact pull request and commit, Claude
+   rechecks the head commit and CI, merges with a Merge Commit, and
+   synchronizes local `develop`. Branch deletion needs its own approval.
 
-The previous default workflow is retired. There is no post-Codex Work stage
-in either Sprint type.
+The previous Chat, Work, Codex, and PowerShell stages are retired. The merge
+script still carries switches named after them; see
+`docs/standards/POWERSHELL_MERGE_AUTOMATION_STANDARD_v1.md`.
 
 ## Historical AFDE-1 Scope
 
@@ -137,9 +98,12 @@ AFDE-1 was complete when:
 
 ## Git Rule
 
-Development changes are made on a dedicated `feature/*` branch based on
-synchronized `develop`. Codex commits and pushes the validated change and
-updates or opens a pull request targeting `develop`.
+- New work uses one `agent/*` branch per Sprint, based on synchronized
+  `develop`. `feature/*` remains recognized for earlier branches.
+- Pull requests target `develop`. Merge Commit is the only merge strategy.
+- `main`, force push, and rebasing published commits are out of bounds.
+- Merge is never automatic. The Product Owner approves each one explicitly.
 
-Merge is never automatic. Chat must explicitly approve merge before
-PowerShell performs the merge, synchronizes `develop`, and cleans branches.
+These rules govern development of this repository. Inside the product, a push
+requested by an AI worker always waits for user approval; see
+`docs/standards/APPROVAL_GUARDIAN_V2_POLICY.md`.
