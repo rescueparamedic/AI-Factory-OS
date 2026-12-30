@@ -122,6 +122,37 @@ def test_every_work_branch_push_requires_the_user(tmp_path, branch):
     assert result.rule_id == "AGV2-A001"
 
 
+@pytest.mark.parametrize("prefix", ["agent", "feature"])
+@pytest.mark.parametrize("command", [
+    "git switch -C {prefix}/test develop~2",
+    "git checkout -B {prefix}/test develop~2",
+    "git switch -c {prefix}/new -f",
+    "git switch -c {prefix}/new --force",
+    "git switch -c {prefix}/new --discard-changes",
+    "git checkout -b {prefix}/new -f",
+    "git checkout -b {prefix}/new develop --force",
+    "git checkout -b {prefix}/new develop README.md",
+])
+def test_branch_commands_that_can_discard_work_require_the_user(tmp_path, prefix, command):
+    result = ApprovalGuardian(tmp_path, audit=False).evaluate(ApprovalRequest(
+        command=command.format(prefix=prefix), cwd=str(tmp_path), branch=f"{prefix}/test",
+    ))
+    assert result.decision is ApprovalDecision.ASK_USER
+    assert result.rule_id == "AGV2-A001"
+
+
+@pytest.mark.parametrize("command", [
+    "git switch -c agent/new develop",
+    "git checkout -b agent/new origin/develop",
+    "GIT Switch -c agent/new",
+])
+def test_plain_work_branch_creation_from_a_start_point_is_automatic(tmp_path, command):
+    result = ApprovalGuardian(tmp_path, audit=False).evaluate(
+        ApprovalRequest(command=command, cwd=str(tmp_path), branch="agent/test")
+    )
+    assert result.decision is ApprovalDecision.AUTO_APPROVE
+
+
 def test_same_request_is_deterministic(tmp_path):
     guardian = ApprovalGuardian(tmp_path, audit=False)
     request = ApprovalRequest(command="git status", cwd=str(tmp_path), branch="feature/test")

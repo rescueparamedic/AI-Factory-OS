@@ -873,7 +873,11 @@ class RealWorkerRuntime:
         )
         session.status = "waiting_approval"
         session.workers[request.source_worker] = "waiting_approval"
-        session.current_activity = "Human approval required for controlled existing-file edit"
+        session.current_activity = (
+            "Human approval required for controlled existing-file edit"
+            if request.action_type is ActionType.FILE_WRITE else
+            "Human approval required for controlled command; it is not run automatically after approval"
+        )
         session.pending_approval = _approval_summary(record)
         session.updated_at = _now()
         task = context.runtime_task

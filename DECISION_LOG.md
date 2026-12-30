@@ -23,8 +23,12 @@
 - New work uses `agent/*`, and `feature/*` stays recognized. Commits on work
   branches stay automatic.
 - A push requested inside the product requires user approval because the
-  repository is public. The controlled executor does not resume an approved
-  push, so product-side pushes through it stay unavailable for now.
+  repository is public. The controlled executor cannot resume an approved push:
+  approving one publishes nothing and ends the session as failed. Product-side
+  pushes through it are therefore unavailable for now, including the `feature/*`
+  pushes that ran automatically before.
+- Only creating a new work branch is automatic. Resetting an existing one or
+  forcing the switch requires approval.
 
 `AD-AFDE-6.23-003`, credential files:
 

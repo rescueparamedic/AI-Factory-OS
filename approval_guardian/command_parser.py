@@ -5,7 +5,9 @@ import re
 import shlex
 
 
-_CHAIN_OPERATORS = {"&&", "||", ";", "|", "\n"}
+_CHAIN_OPERATORS = {"&&", "||", "&", ";", "|", "\n"}
+# In 2>&1 the ampersand names a stream; anywhere else it starts a new command.
+_STREAM_DUPLICATION = re.compile(r"[<>]&[0-9-]")
 _WRAPPERS = {
     ("bash", "-c"),
     ("sh", "-c"),
@@ -104,7 +106,10 @@ def _split_chained(command: str) -> list[str]:
         if quote is None:
             pair = command[index : index + 2]
             operator = pair if pair in {"&&", "||"} else char
-            if operator in _CHAIN_OPERATORS:
+            if operator in _CHAIN_OPERATORS and not (
+                operator == "&" and index
+                and _STREAM_DUPLICATION.match(command, index - 1)
+            ):
                 segments.append("".join(current))
                 current = []
                 index += len(operator)

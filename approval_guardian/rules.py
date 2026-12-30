@@ -32,10 +32,10 @@ def classify(command: ParsedCommand, context: EvaluationContext) -> RuleMatch:
     context_guard = _context_guard(tokens, context)
     if context_guard:
         return context_guard
-    ask = _ask_rule(tokens, text, context)
+    ask = _ask_rule(tokens, text, command, context)
     if ask:
         return ask
-    safe = _safe_rule(tokens, context)
+    safe = _safe_rule(tokens, command, context)
     if safe:
         return safe
     return RuleMatch(ASK, "medium", "AGV2-A999", "Unknown or unclassified command requires user review.")
@@ -74,7 +74,9 @@ def _context_guard(tokens: tuple[str, ...], context: EvaluationContext) -> RuleM
     return None
 
 
-def _ask_rule(tokens: tuple[str, ...], text: str, context: EvaluationContext) -> RuleMatch | None:
+def _ask_rule(
+    tokens: tuple[str, ...], text: str, command: ParsedCommand, context: EvaluationContext,
+) -> RuleMatch | None:
     if not tokens:
         return _match(ASK, "medium", "AGV2-A999", "Empty command requires user review.")
     if tokens[0] in {"curl", "wget", "invoke-webrequest", "scp", "ftp", "ssh"}:
@@ -91,7 +93,7 @@ def _ask_rule(tokens: tuple[str, ...], text: str, context: EvaluationContext) ->
     if _starts(tokens, "git", "merge"):
         return _match(ASK, "high" if context.branch in PROTECTED_BRANCHES else "medium", "AGV2-A001", "Merge operations require user approval.")
     if _starts(tokens, "git", "checkout") or _starts(tokens, "git", "switch"):
-        if _creates_work_branch(tokens):
+        if _creates_work_branch(command):
             return None
         return _match(ASK, "medium", "AGV2-A001", "Branch checkout outside a new work branch requires approval.")
     if _starts(tokens, "git", "add"):
@@ -114,7 +116,9 @@ def _ask_rule(tokens: tuple[str, ...], text: str, context: EvaluationContext) ->
     return None
 
 
-def _safe_rule(tokens: tuple[str, ...], context: EvaluationContext) -> RuleMatch | None:
+def _safe_rule(
+    tokens: tuple[str, ...], command: ParsedCommand, context: EvaluationContext,
+) -> RuleMatch | None:
     if _safe_controlled_file_write(tokens, context):
         return _match(ALLOW, "low", "AGV2-S004", "New allowlisted text file in the controlled execution sandbox.")
     if _safe_controlled_python(tokens, context):
@@ -125,7 +129,7 @@ def _safe_rule(tokens: tuple[str, ...], context: EvaluationContext) -> RuleMatch
         return _match(ALLOW, "low", "AGV2-S002", "Test or static verification command is safe.")
     if _starts(tokens, "python", "-m", "afde.cli") and len(tokens) >= 4 and tokens[3] in {"env-check", "providers", "run-mock"}:
         return _match(ALLOW, "low", "AGV2-S002", "Approved AFDE validation command is safe.")
-    if _safe_git_mutation(tokens, context):
+    if _safe_git_mutation(tokens, command, context):
         return _match(ALLOW, "low", "AGV2-S003", "Verified local work-branch Git workflow is safe.")
     return None
 
@@ -160,8 +164,10 @@ def _path_inside(path: Path, root: Path) -> bool:
         return False
 
 
-def _safe_git_mutation(tokens: tuple[str, ...], context: EvaluationContext) -> bool:
-    if _creates_work_branch(tokens) or _starts(tokens, "git", "fetch"):
+def _safe_git_mutation(
+    tokens: tuple[str, ...], command: ParsedCommand, context: EvaluationContext,
+) -> bool:
+    if _creates_work_branch(command) or _starts(tokens, "git", "fetch"):
         return True
     if _starts(tokens, "git", "commit"):
         return is_work_branch(context.branch)
@@ -201,12 +207,18 @@ def _is_write_or_git_mutation(tokens: tuple[str, ...]) -> bool:
     return bool(tokens and tokens[0] in {"rm", "rmdir", "remove-item", "mv", "move-item", "cp", "copy-item"})
 
 
-def _creates_work_branch(tokens: tuple[str, ...]) -> bool:
-    if _starts(tokens, "git", "switch", "-c") and len(tokens) > 3:
-        return is_work_branch(tokens[3])
-    if _starts(tokens, "git", "checkout", "-b") and len(tokens) > 3:
-        return is_work_branch(tokens[3])
-    return False
+def _creates_work_branch(command: ParsedCommand) -> bool:
+    """Accept only a new branch and an optional start point.
+
+    Flag case matters: -C and -B reset an existing branch, and trailing options
+    such as --force can discard uncommitted work.
+    """
+
+    tokens = command.tokens
+    if len(tokens) not in (4, 5) or any(token.startswith("-") for token in tokens[4:]):
+        return False
+    action = (tokens[0].lower(), tokens[1].lower(), tokens[2])
+    return action in {("git", "switch", "-c"), ("git", "checkout", "-b")} and is_work_branch(tokens[3])
 
 
 def _git_push_target(tokens: tuple[str, ...]) -> str | None:

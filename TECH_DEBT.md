@@ -22,8 +22,21 @@ Candidates for AFDE-6.24 executor safety:
 
 Other open items:
 
-- The controlled executor does not resume an approved push.
-- `PROTECTED_BRANCHES` lists `main` and `master` but not `develop`.
+- The controlled executor cannot resume an approved push. Approving one ends the
+  session as failed, so the approval should not be offered until resuming works.
+- Approval Guardian judges `find` and `git fetch` by their first words, so
+  `find -execdir <any command>`, `find -delete`, and a `git fetch` refspec that
+  overwrites a local branch are auto-approved.
+- `git -C <path>` and `git -c <key=value>` hide the subcommand from the push
+  rules, so a forced or protected push written that way asks instead of being
+  denied. The Sprint Auto Runner's protected-branch check also misses
+  `refs/heads/<branch>`.
+- The command parser follows POSIX quoting. A shell with other rules, such as
+  `cmd.exe` with single quotes, can split the same text differently.
+- `PROTECTED_BRANCHES` lists `main` and `master` but not `develop`, and
+  controlled execution stages files on any branch.
+- The credential rule judges exact names, so backups such as
+  `settings.json.bak` and names such as `tokens.json` are still readable.
 - The merge script still requires the retired Work and Chat switches. Replacing
   them with reviewed commit, reviewer, and result records is separate work, as
   is GitHub branch protection for `develop`.

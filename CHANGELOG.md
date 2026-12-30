@@ -10,6 +10,11 @@
   Guardian and controlled execution.
 - Changed work-branch pushes requested inside the product from automatic to
   user approval, and tightened the two tests that expected an automatic push.
+- Limited automatic branch commands to creating a new work branch. Resetting a
+  branch with `-B` or `-C`, or adding `--force`, now requires user approval.
+- Fixed Approval Guardian treating commands joined by a single `&` as one, which
+  let the second command go unevaluated.
+- Labelled a paused command as a command instead of a file edit.
 - Replaced the retired Chat, Work, Codex, and PowerShell stages with the
   approved workflow in the workflow and governance documents, and documented
   how merges run until the merge script switches are replaced.

@@ -7,7 +7,8 @@ import pytest
 from real_worker_runtime import CodexAutomationBridge, RealWorkerRuntime
 from real_worker_runtime.automation_bridge import FileToolAdapter
 from real_worker_runtime.controlled_execution import (
-    ControlledExecutor, RuntimeApprovalContext,
+    ActionType, ControlledExecutionPolicy, ControlledExecutor, ExecutionRequest,
+    RuntimeApprovalContext,
 )
 from real_worker_runtime.tool_actions import (
     ToolAction, ToolActionType, ToolActionValidationError,
@@ -227,6 +228,26 @@ def test_commits_and_pushes_outside_work_branches_are_denied(tmp_path, monkeypat
     assert bridge.execute(commit, git_context).status == "DENIED"
     assert bridge.execute(push, git_context).status == "DENIED"
     assert calls == []
+
+
+@pytest.mark.parametrize(("branch", "target", "decision", "classification"), [
+    ("agent/bridge", "agent/bridge", "ASK_USER", "WORK_BRANCH_PUSH"),
+    ("feature/bridge", "feature/bridge", "ASK_USER", "WORK_BRANCH_PUSH"),
+    ("agent/bridge", "agent/other", "DENY", "PROTECTED_OR_MISMATCHED_PUSH"),
+    ("agent/bridge", "develop", "DENY", "PROTECTED_OR_MISMATCHED_PUSH"),
+    ("develop", "develop", "DENY", "PROTECTED_OR_MISMATCHED_PUSH"),
+])
+def test_execution_policy_itself_never_auto_approves_a_push(
+    tmp_path, monkeypatch, branch, target, decision, classification,
+):
+    monkeypatch.setattr(
+        "real_worker_runtime.controlled_execution._git_branch", lambda root: branch,
+    )
+    result = ControlledExecutionPolicy(tmp_path).classify(ExecutionRequest(
+        "EXE-push", ActionType.COMMAND_RUN, "development_worker", "publish",
+        argv=("git", "push", "origin", target),
+    ))
+    assert (result.decision, result.classification) == (decision, classification)
 
 
 def test_test_adapter_rejects_non_pytest_command(tmp_path):

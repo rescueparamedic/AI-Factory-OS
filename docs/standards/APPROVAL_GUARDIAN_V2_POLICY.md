@@ -39,10 +39,21 @@ branch, working-tree cleanliness, environment, actor, and task ID. Writes
 outside the repository and production mutations cannot be auto-approved.
 
 Work branches are `agent/*` for new work and `feature/*` for earlier branches.
-Creating one and committing on one are auto-approved. Every push requires user
-approval because it publishes commits, and force pushes and remote deletions
-stay denied. The controlled executor does not resume an approved push; it
-resumes only an approved replacement of an existing file.
+Creating one, optionally from a start point, and committing on one are
+auto-approved. Resetting an existing branch (`-B`, `-C`) or adding options such
+as `--force` requires approval because it can discard work.
+
+No `git push` command is auto-approved, because a push publishes commits. A push
+hidden inside another program, such as `find -execdir`, is a known gap listed in
+`TECH_DEBT.md`. Guardian denies
+`--force`, `-f`, `--force-with-lease`, and `--delete` or `:<branch>` for `main`
+and `master`. Other forced or deleting spellings require approval. Controlled
+execution is stricter: it denies every push except the exact current work
+branch, which requires approval.
+
+Controlled execution resumes only an approved replacement of an existing file.
+Approving a push there publishes nothing and ends the session as failed, so the
+Product Owner pushes manually until resuming a push is supported.
 
 ## Credential files
 
@@ -55,7 +66,8 @@ does not inspect content.
 
 ## Compound commands and wrappers
 
-The parser separates quote-aware `&&`, `||`, `;`, pipe, and newline chains.
+The parser separates quote-aware `&&`, `||`, `&`, `;`, pipe, and newline
+chains. The `&` in a stream duplication such as `2>&1` is not a separator.
 Every subcommand is evaluated. It unwraps `bash -c`, `sh -c`, `cmd /c`,
 `powershell -Command`, and `python -c`. A single denied subcommand denies the
 whole chain; otherwise a single approval requirement makes the whole chain
