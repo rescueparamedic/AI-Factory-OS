@@ -1,8 +1,23 @@
 # AI Factory OS Project Status
 
-## AFDE-6.23 Governance Synchronization
+## AFDE-6.24 Generated Code Execution Safety
 
 - Status: `IN REVIEW`. Not merged.
+- Controlled execution no longer runs a sandbox file with pytest or Python
+  unless every Python file in the sandbox is limited to literal values. New
+  sandbox files are still written automatically.
+- A pytest run over repository tests skips the sandbox.
+- Commands run by controlled execution no longer receive `OPENAI_API_KEY`.
+- Tests that a live provider writes with real code cannot run for now. The
+  request is denied, the session ends as blocked, and nothing is reported as
+  verified.
+- No new Capability, no breaking public contract change, and no schema change.
+  Command evidence gains the optional field `added_arguments`.
+
+## AFDE-6.23 Governance Synchronization
+
+- Status: `COMPLETE / MERGED` through PR #75 with merge commit
+  `e27038366e0428bf0f72e655a85100815dd025a9`.
 - The runtime file-read adapter and production action planning share one
   credential-file rule, so the adapter no longer returns `.env` variants or
   `settings.json`.
@@ -12,8 +27,9 @@
 - The development workflow, governance, merge, and approval documents describe
   the workflow approved by the Product Owner, and the records missing since
   AFDE-6.7 are filled in.
-- Automatic branch commands are limited to creating a new work branch, and a
-  single `&` between commands always requires approval.
+- Automatic branch commands are limited to creating a new work branch. A single
+  `&` between commands requires approval or is denied, except in controlled
+  execution, which runs without a shell and treats it as plain text.
 - No new Capability, no breaking public contract change, and no schema change.
   `ApprovalRequest` gains the optional field `runs_without_shell`. The merge
   script is unchanged.
@@ -818,5 +834,5 @@
 
 - Complete the high-grade reviews of AFDE-6.23 and wait for the Product Owner's
   merge approval.
-- Next candidate: AFDE-6.24 executor safety, listed in `TECH_DEBT.md`. It needs
+- Next candidate: the remaining executor safety gaps in `TECH_DEBT.md`. It needs
   its own approval.

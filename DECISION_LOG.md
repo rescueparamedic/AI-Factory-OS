@@ -1,5 +1,18 @@
 # Decision Log
 
+## 2026-12-30 - AFDE-6.24 Generated Code Execution Safety
+
+`AD-AFDE-6.24-001`, running AI-written files, approved by the Product Owner:
+
+- AI-written code is blocked when it is about to run, not when it is written.
+  Asking for approval before the run was rejected because controlled execution
+  cannot resume an approved command. Asking when a Python file is written was
+  rejected because text files can run code too.
+- A sandbox test or script runs only while every Python file in the sandbox is
+  limited to literal values. Checking only the requested file is not enough,
+  because pytest and Python load neighbouring files.
+- Commands run by controlled execution do not receive `OPENAI_API_KEY`.
+
 ## 2026-12-30 - AFDE-6.23 Governance Synchronization
 
 `AD-AFDE-6.23-001`, development workflow, approved by the Product Owner:

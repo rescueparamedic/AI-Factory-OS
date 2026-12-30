@@ -1,13 +1,26 @@
 # Technical Debt
 
+## AFDE-6.24 Generated Code Execution Safety
+
+- Tests with real code that a live provider writes into the sandbox cannot run.
+  Allowing them needs an approval that shows the content and can be resumed, or
+  an isolated environment. One such file also blocks the literal sandbox demos
+  until it is removed.
+- The approval summary for replacing an existing file names the file but does
+  not show the new content. An approved change to repository code or tests can
+  then run in an automatic pytest run. Resolve this before enabling a live
+  provider.
+- Approval Guardian on its own auto-approves every pytest command and
+  `python controlled_execution/<file>.py` without reading the file. This affects
+  the Sprint Auto Runner, whose steps come from a definition file, not from an
+  AI worker.
+- Controlled execution removes only `OPENAI_API_KEY` from the environment of its
+  commands. Other credentials set as environment variables are still passed on.
+
 ## AFDE-6.23 Governance Synchronization
 
-Candidates for AFDE-6.24 executor safety:
+Candidates for the next executor safety Sprint:
 
-- Controlled execution auto-approves a new Python file in its sandbox folder and
-  a pytest run over it. The content is not reviewed, and the child process
-  inherits the full environment. AI-written code can therefore run without
-  approval once a live provider is enabled.
 - File reads return at most the first 4,000 characters without saying that the
   content was cut, and the `GIT_DIFF` action runs only `git diff --check`, so a
   reviewer inside the product would not see the change itself.

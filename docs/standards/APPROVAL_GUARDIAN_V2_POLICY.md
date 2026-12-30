@@ -64,6 +64,24 @@ templates, known credential file names, key-file suffixes, and other
 non-source files whose name suggests a credential. It judges the name only and
 does not inspect content.
 
+## Generated code
+
+Controlled execution writes a new file into `controlled_execution/` without
+approval, so it does not run code from that folder. `python` runs a script there
+only when it consists of `print` calls with literal arguments, and pytest runs a
+test file there only when it consists of test functions that compare literal
+values. In both cases every other Python file in the folder must be limited to
+the same content and must not declare a source encoding. Anything else is
+denied.
+
+A pytest run without a target in that folder adds `--ignore` for it and records
+the option as `added_arguments` in the evidence. Arguments that pytest reads
+differently from a plain path, such as `@file`, are denied. Commands do not
+receive `OPENAI_API_KEY`.
+
+These rules belong to controlled execution. Approval Guardian does not read file
+content, as listed in `TECH_DEBT.md`.
+
 ## Compound commands and wrappers
 
 The parser separates quote-aware `&&`, `||`, `;`, pipe, and newline chains.

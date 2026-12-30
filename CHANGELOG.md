@@ -1,5 +1,16 @@
 # Sprint AFDE-2 Changelog
 
+## AFDE-6.24 Generated Code Execution Safety (Unreleased)
+
+- Fixed controlled execution running AI-written files without approval. pytest
+  could load them as a test file, `conftest.py`, package, imported helper, text
+  file, folder, or argument file, and a run without a target could collect them.
+- Fixed the print-only script check accepting code hidden behind a source
+  encoding declaration, and sandbox files that replace a standard library module.
+- Fixed a workspace stored below a folder named `tests` accepting every pytest
+  target.
+- Stopped passing `OPENAI_API_KEY` to commands run by controlled execution.
+
 ## AFDE-6.23 Governance Synchronization (Unreleased)
 
 - Fixed the runtime file-read adapter returning and recording the content of
