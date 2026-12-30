@@ -251,6 +251,46 @@ def test_ssh_credential_targets_fail_closed(tmp_path, target):
     assert len(provider.calls) == 1
 
 
+@pytest.mark.parametrize("target", [
+    ".env.local", ".env.production", ".ENV.Local", ".env.example", ".envrc",
+    "prod.env", "config/.env.local", "settings.json", "Settings.JSON",
+    "settings.local.json", "auth.json", "token.json", ".npmrc", ".pypirc",
+    ".netrc", ".git-credentials", "id_ecdsa", "id_dsa", "deploy.ppk",
+    "release.jks", "release.keystore", "client_secret_123.json",
+    "secrets.yaml", "gcp-credentials.json", "credentials.json.bak",
+    "openai_api_key.txt", "service-private-key.txt", "passwords.txt",
+])
+def test_credential_like_variants_are_rejected_by_policy(tmp_path, target):
+    workspace = _git_workspace(tmp_path)
+    credential = workspace / target
+    credential.parent.mkdir(parents=True, exist_ok=True)
+    credential.write_text("TOP-SECRET-CONTENT")
+    provider = FakeProvider(_proposal(target=target))
+    with pytest.raises(
+        UnsafeProductionFileReadTargetError, match="credential-like",
+    ) as caught:
+        _planner(provider).plan(
+            ProductionActionPlanningRequest(workspace, "Read requested file")
+        )
+    assert len(provider.calls) == 1
+    assert "TOP-SECRET-CONTENT" not in str(caught.value)
+
+
+@pytest.mark.parametrize("target", [
+    "src/credential_projection.py", "docs/api_key_policy.md", "settings.py",
+    "environment.md", "tokenizer.json", "package.json",
+])
+def test_ordinary_files_with_similar_names_remain_plannable(tmp_path, target):
+    workspace = _git_workspace(tmp_path)
+    ordinary = workspace / target
+    ordinary.parent.mkdir(parents=True, exist_ok=True)
+    ordinary.write_text("ordinary project content")
+    plan = _planner(FakeProvider(_proposal(target=target))).plan(
+        ProductionActionPlanningRequest(workspace, "Read requested file")
+    )
+    assert plan.tool_action.target == target
+
+
 def test_directory_file_read_target_fails_closed(tmp_path):
     workspace = _git_workspace(tmp_path)
     (workspace / "documentation").mkdir()
@@ -488,13 +528,16 @@ def test_trusted_builder_rejects_each_forged_tool_action_context(
         _rebuild_plan(workspace, forged)
 
 
-@pytest.mark.parametrize("unsafe_target", ["../outside.txt", ".env"])
+@pytest.mark.parametrize("unsafe_target", [
+    "../outside.txt", ".env", ".env.local", "settings.json",
+])
 def test_trusted_builder_independently_revalidates_final_file_target(
     tmp_path, unsafe_target,
 ):
     workspace = _git_workspace(tmp_path)
     (tmp_path / "outside.txt").write_text("outside")
-    (workspace / ".env").write_text("secret")
+    for name in (".env", ".env.local", "settings.json"):
+        (workspace / name).write_text("secret")
     valid = _planner(FakeProvider(_proposal())).plan(
         ProductionActionPlanningRequest(workspace, "Inspect README")
     )
