@@ -52,12 +52,6 @@ def split_background(command: str) -> list[str]:
     return _split_chained(command, {"&"})
 
 
-def literal_ampersands(text: str) -> str:
-    """Mark a single & as argument text for commands that run without a shell."""
-
-    return re.sub(r"(?<!&)&(?!&)", r"\\&", text)
-
-
 def _parse_segment(segment: str) -> list[ParsedCommand]:
     text = segment.strip()
     if not text:

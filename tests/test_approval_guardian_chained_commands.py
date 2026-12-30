@@ -56,6 +56,10 @@ def test_unclosed_quote_fails_closed(tmp_path):
     ("git commit -m `git reset --hard & git log x`", ApprovalDecision.DENY),
     ("curl https://example.com/?a=1&token=abc", ApprovalDecision.DENY),
     ('git status & cmd /c "git status & git reset --hard"', ApprovalDecision.DENY),
+    ('cat .env & cmd /c ""', ApprovalDecision.DENY),
+    ('git reset --hard & bash -c "echo it\'s"', ApprovalDecision.DENY),
+    ('git push --force origin main & cmd /c git commit -m "it\'s done"', ApprovalDecision.DENY),
+    ('git status & cmd /c ""', ApprovalDecision.ASK_USER),
 ])
 def test_single_ampersand_never_relaxes_a_decision(tmp_path, command, expected):
     assert evaluate(tmp_path, command).decision is expected

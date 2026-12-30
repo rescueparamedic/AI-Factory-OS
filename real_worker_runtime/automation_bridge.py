@@ -9,7 +9,6 @@ from time import monotonic
 from typing import Any
 
 from approval_guardian import ApprovalDecision, ApprovalGuardian, ApprovalRequest
-from approval_guardian.command_parser import literal_ampersands
 from approval_guardian.credential_files import is_credential_like
 
 from .controlled_execution import (
@@ -191,8 +190,9 @@ class CodexAutomationBridge:
 
     def _read(self, action: ToolAction, context: RuntimeApprovalContext) -> dict[str, Any]:
         result = self.guardian.evaluate(ApprovalRequest(
-            command=literal_ampersands(f"Get-Content {action.target}"), cwd=context.cwd, actor=action.source_worker,
+            command=f"Get-Content {action.target}", cwd=context.cwd, actor=action.source_worker,
             task_id=action.runtime_task_id, branch=action.branch, environment=context.environment,
+            runs_without_shell=True,
         ))
         if result.decision is not ApprovalDecision.AUTO_APPROVE:
             return {"status": "DENIED" if result.decision is ApprovalDecision.DENY else "WAITING_APPROVAL", "decision": result.decision.value, "rule_id": result.rule_id, "reason": result.reason}

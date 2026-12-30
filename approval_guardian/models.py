@@ -20,6 +20,8 @@ class ApprovalRequest:
     branch: str | None = None
     environment: str | None = None
     metadata: Mapping[str, Any] = field(default_factory=dict)
+    # True when the command is an argument list that no shell will interpret.
+    runs_without_shell: bool = False
 
 
 @dataclass(frozen=True)

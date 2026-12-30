@@ -29,9 +29,12 @@ Other open items:
   `find -execdir`, `find -delete`, `rg --pre`, `git log --output`,
   `git fetch --upload-pack`, and a `git fetch` refspec that overwrites a local
   branch.
-- Approval Guardian does not see a command inside process substitution `<( )`,
-  or inside backticks that also contain `&&`, `||`, `;`, `|`, or a line break,
-  because the text is split before the backtick check.
+- Approval Guardian does not recognize process substitution `<( )` and `>( )` or
+  a PowerShell `( )` expression. It also misses a command inside backticks that
+  contain `&&`, `||`, `;`, `|`, or a line break, because the text is split before
+  the backtick check.
+- Approval Guardian ignores redirection, so an auto-approved command such as
+  `git status > <file>` can overwrite a file.
 - `git -C <path>` and `git -c <key=value>` hide the subcommand from the push
   rules, so a forced or protected push written that way asks instead of being
   denied. The Sprint Auto Runner's protected-branch check also misses

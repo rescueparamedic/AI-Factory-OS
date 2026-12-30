@@ -29,7 +29,8 @@ class ApprovalGuardian:
             audit_request = replace(request, cwd=str(context.cwd), branch=context.branch)
             commands = parse_commands(request.command)
             matches = [classify(command, context) for command in commands]
-            matches += self._background_matches(commands, context)
+            if not request.runs_without_shell:
+                matches += self._background_matches(commands, context)
             selected = max(matches, key=lambda item: _PRECEDENCE[item.decision])
             normalized = " ; ".join(command.normalized for command in commands)
             result = self._result(selected, normalized)
@@ -75,7 +76,7 @@ class ApprovalGuardian:
         """Judge both sides of a single & on top of the whole command.
 
         These matches are only added, so they can tighten a decision but never
-        relax it.
+        relax it. A side that cannot be parsed leaves the required approval.
         """
 
         matches: list[RuleMatch] = []
@@ -88,7 +89,10 @@ class ApprovalGuardian:
                 "A single & can start another command and requires user review.",
             ))
             for piece in pieces:
-                nested = parse_commands(piece)
+                try:
+                    nested = parse_commands(piece)
+                except CommandParseError:
+                    continue
                 matches += [classify(item, context) for item in nested]
                 matches += ApprovalGuardian._background_matches(nested, context)
         return matches

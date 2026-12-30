@@ -73,9 +73,9 @@ whole chain; otherwise a single approval requirement makes the whole chain
 `ASK_USER`.
 
 A single unquoted `&` always requires approval. The whole command and each side
-are judged, and the strictest result wins. The `&` in `2>&1` is not affected, and
-controlled execution marks an `&` inside a commit message or file name as text
-because it runs commands without a shell.
+are judged, and the strictest result wins. The `&` in `2>&1` is not affected.
+Controlled execution runs argument lists without a shell, so an `&` in a commit
+message or file name is plain text there and this check does not apply.
 
 Encoded commands, command substitution, and other policy-bypass forms are not
 auto-approved, except for the known gaps listed in `TECH_DEBT.md`.

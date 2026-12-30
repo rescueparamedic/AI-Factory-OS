@@ -132,6 +132,10 @@ def test_every_work_branch_push_requires_the_user(tmp_path, branch):
     "git checkout -b {prefix}/new -f",
     "git checkout -b {prefix}/new develop --force",
     "git checkout -b {prefix}/new develop README.md",
+    "git switch -c {prefix}/new >README.md",
+    "git switch -c {prefix}/new>README.md",
+    "git switch -c {prefix}/new <(git)",
+    "git switch -c {prefix}/new $HOME",
 ])
 def test_branch_commands_that_can_discard_work_require_the_user(tmp_path, prefix, command):
     result = ApprovalGuardian(tmp_path, audit=False).evaluate(ApprovalRequest(
@@ -145,6 +149,8 @@ def test_branch_commands_that_can_discard_work_require_the_user(tmp_path, prefix
     "git switch -c agent/new develop",
     "git checkout -b agent/new origin/develop",
     "GIT Switch -c agent/new",
+    "git switch -c agent/새-작업 develop~2",
+    "git switch -c agent/new HEAD^",
 ])
 def test_plain_work_branch_creation_from_a_start_point_is_automatic(tmp_path, command):
     result = ApprovalGuardian(tmp_path, audit=False).evaluate(

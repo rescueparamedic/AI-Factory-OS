@@ -239,19 +239,24 @@ def test_ampersand_in_argument_text_does_not_stop_direct_execution(tmp_path, mon
     def runner(argv, **kwargs):
         calls.append(argv)
         return SimpleNamespace(returncode=0, stdout="ok\n", stderr="")
-    (tmp_path / "Q&A.md").write_text("ordinary\n")
+    for name in ("Q&A.md", "say 'a & b'.md"):
+        (tmp_path / name).write_text("ordinary\n")
     bridge = CodexAutomationBridge(tmp_path, ControlledExecutor(tmp_path, runner=runner))
     operations = [
         action(tmp_path, "GIT_ADD", action_id="TA-add", branch=branch, target="paths", arguments={"paths": ["Q&A.md"]}),
         action(tmp_path, "GIT_COMMIT", action_id="TA-commit", branch=branch, target="repository", arguments={"message": "docs: read & write"}),
+        action(tmp_path, "GIT_ADD", action_id="TA-add-quoted", branch=branch, target="paths", arguments={"paths": ["say 'a & b'.md"]}),
+        action(tmp_path, "GIT_COMMIT", action_id="TA-commit-escaped", branch=branch, target="repository", arguments={"message": r"docs: a \& b"}),
         action(tmp_path, "FILE_WRITE", action_id="TA-write", branch=branch, target="controlled_execution/Q&A.md"),
         action(tmp_path, "FILE_READ", action_id="TA-read", branch=branch, target="Q&A.md", arguments={}),
     ]
     results = [bridge.execute(item, context(tmp_path, branch=branch)) for item in operations]
-    assert [item.status for item in results] == ["SUCCEEDED"] * 4
+    assert [item.status for item in results] == ["SUCCEEDED"] * 6
     assert calls == [
         ["git", "add", "--", "Q&A.md"], ["git", "commit", "-m", "docs: read & write"],
+        ["git", "add", "--", "say 'a & b'.md"], ["git", "commit", "-m", r"docs: a \& b"],
     ]
+    assert "docs: read & write" in results[1].evidence["normalized_action"]
     assert (tmp_path / "controlled_execution" / "Q&A.md").is_file()
     assert results[-1].evidence["content"] == "ordinary\n"
 

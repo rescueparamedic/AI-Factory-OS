@@ -20,6 +20,7 @@ class RuleMatch:
 DENY = ApprovalDecision.DENY
 ASK = ApprovalDecision.ASK_USER
 ALLOW = ApprovalDecision.AUTO_APPROVE
+_SHELL_SYNTAX = re.compile(r"[<>()|&;$`*?!\[\]\"'\\]")
 
 
 def classify(command: ParsedCommand, context: EvaluationContext) -> RuleMatch:
@@ -210,12 +211,14 @@ def _is_write_or_git_mutation(tokens: tuple[str, ...]) -> bool:
 def _creates_work_branch(command: ParsedCommand) -> bool:
     """Accept only a new branch and an optional start point.
 
-    Flag case matters: -C and -B reset an existing branch, and trailing options
-    such as --force can discard uncommitted work.
+    Flag case matters: -C and -B reset an existing branch, trailing options such
+    as --force can discard uncommitted work, and a redirection can empty a file.
     """
 
     tokens = command.tokens
     if len(tokens) not in (4, 5) or any(token.startswith("-") for token in tokens[4:]):
+        return False
+    if any(_SHELL_SYNTAX.search(token) for token in tokens[3:]):
         return False
     action = (tokens[0].lower(), tokens[1].lower(), tokens[2])
     return action in {("git", "switch", "-c"), ("git", "checkout", "-b")} and is_work_branch(tokens[3])
