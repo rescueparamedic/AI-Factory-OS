@@ -10,6 +10,20 @@
 - A failed test whose file is moved stays open, and the session ends as failed.
   So does a test that is run by a name that changes with every run, and a renamed
   test while only a part of its file is run.
+- A node id that a project changed, or that belongs to an item with its own
+  `path`, can contain a folder that depends on the root folder of pytest. When two
+  commands have different root folders, the repair of such a test is not
+  recognized, and the session ends as failed or not verified. Leaving that folder
+  out of the name was tried in review and settles these cases.
+- Node ids of a project that differ only in front of the file name, such as
+  `linux/x.yaml::check` and `windows/x.yaml::check`, share one name, so that one
+  can settle the failure of the other.
+- A project that ends the process in a session fixture, or in a hook wrapper for
+  `pytest_sessionfinish` that is marked `tryfirst`, can prevent the result report.
+  The session is then not verified, and a repaired failure ends as failed.
+- When a `pytest_sessionfinish` hook of a project raises an error, the recording
+  plugin adds lines to the traceback. The stored error output is cut at a fixed
+  length, so it can then lack the error itself. The exit code stays the same.
 - A test or fixture that sets `session.shouldstop` ends a run early without a
   trace. Once the failed tests of that run are repaired, the session is verified,
   although the remaining tests never ran.

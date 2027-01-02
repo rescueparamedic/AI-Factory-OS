@@ -23,7 +23,8 @@ Product Owner:
 - A test is identified by its real file and its name. The JUnit report and the
   node ids of pytest were tried and rejected in review: they name a file from a
   root folder that changes with each command, so a different test could settle a
-  failure. A node id that a project chose itself counts as the name of the test.
+  failure. When the part of a node id before `::` does not end with the name of
+  the file, the whole node id counts as the name of the test.
 - The recording plugin is requested through the environment, so that the command
   runs exactly as it was approved. The plugin restores the environment before any
   test is loaded.
