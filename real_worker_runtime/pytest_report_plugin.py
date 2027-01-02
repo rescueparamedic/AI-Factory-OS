@@ -1,11 +1,13 @@
 """Loaded into a pytest run to record the result of each test.
 
-ControlledExecutor copies this file next to the report and starts pytest with it.
+ControlledExecutor puts this code next to the report and starts pytest with it.
 It must not import anything from this repository.
 """
 import json
 import os
 import sys
+
+import pytest
 
 
 # Put the environment back first, so that the tests, and any pytest that they
@@ -30,10 +32,27 @@ class _Recorder:
         self.config = config
         self.report = report
         self.outcomes = {}
-        self.deselected = False
+        self.aborted = False
+        # Files of which only some tests were asked for.
+        self.partial = {
+            os.path.join(str(config.invocation_params.dir), str(item).split("::", 1)[0])
+            for item in config.args if "::" in str(item)
+        }
 
     def pytest_deselected(self, items):
-        self.deselected = self.deselected or bool(items)
+        self.partial.update(str(item.path) for item in items)
+
+    # Outside its root folder pytest shortens the file in a node id, so that
+    # different files look the same. The real file is added to each report.
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_make_collect_report(self, collector):
+        outcome = yield
+        outcome.get_result().afde_file = str(collector.path)
+
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_runtest_makereport(self, item):
+        outcome = yield
+        outcome.get_result().afde_file = str(item.path)
 
     def pytest_collectreport(self, report):
         if report.outcome != "passed":
@@ -46,19 +65,28 @@ class _Recorder:
 
     def _add(self, report):
         if report.outcome in {"passed", "failed", "skipped"}:
-            kinds = self.outcomes.setdefault(report.nodeid, [])
+            file, separator, test = report.nodeid.partition("::")
+            # A report from another process can lack the real file.
+            file = getattr(report, "afde_file", None) or os.path.join(
+                str(self.config.rootpath), file,
+            )
+            kinds = self.outcomes.setdefault(file + separator + test, [])
             if report.outcome not in kinds:
                 kinds.append(report.outcome)
 
-    def pytest_sessionfinish(self, session, exitstatus):
-        # A test that is missing from a run of whole files no longer exists.
-        whole = (
-            int(exitstatus) in {0, 1} and not self.deselected
-            and not session.shouldstop and not session.shouldfail
-            and not any("::" in str(item) for item in self.config.args)
-        )
+    def pytest_keyboard_interrupt(self, excinfo):
+        # pytest also uses this to stop after errors that the report names.
+        if not isinstance(excinfo.value, pytest.Session.Interrupted):
+            self.aborted = True
+
+    def pytest_internalerror(self):
+        self.aborted = True
+
+    def pytest_sessionfinish(self, session):
         content = {
-            "root": str(self.config.rootpath), "whole": whole, "outcomes": self.outcomes,
+            "aborted": self.aborted,
+            "stopped": bool(self.aborted or session.shouldstop or session.shouldfail),
+            "partial": sorted(self.partial), "outcomes": self.outcomes,
         }
         try:
             with open(self.report, "w", encoding="utf-8") as stream:

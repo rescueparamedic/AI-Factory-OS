@@ -1,6 +1,7 @@
 """AFDE-6.25: a session result follows what the Runtime observed, not what a worker claims."""
 import io
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -628,7 +629,9 @@ def test_which_later_run_settles_a_failed_one(tmp_path, monkeypatch, failed, lat
     ])
     assert (session.status, session.execution_verification["status"]) == (status, label)
     for item in session.execution_verification["evidence"]:
-        assert not {"passed_tests", "skipped_tests", "passed_groups"} & item.keys()
+        assert not {
+            "passed_tests", "skipped_tests", "passed_groups", "whole_files",
+        } & item.keys()
 
 
 @pytest.mark.parametrize(("skip_rest", "label"), [(False, "VERIFIED"), (True, "NOT_VERIFIED")])
@@ -646,6 +649,131 @@ def test_file_that_could_not_load_is_settled_when_its_tests_pass(
         turn([write("ready.txt")], [pytest_command("tests/")]),
     ])
     assert (session.status, session.execution_verification["status"]) == ("completed", label)
+
+
+@pytest.mark.parametrize(("first", "later", "addopts", "label"), [
+    ("tests/test_load.py::test_x", "tests/test_load.py::test_x", "", "VERIFIED"),
+    ("tests/test_load.py", "tests/test_load.py::test_x", "", "VERIFIED"),
+    ("tests/", "tests/", "-k 'not test_slow and not test_off'", "VERIFIED"),
+    ("tests/", "tests/", "-k 'not test_slow'", "NOT_VERIFIED"),
+])
+def test_repaired_file_that_could_not_load_is_settled_by_a_part_of_its_tests(
+    tmp_path, monkeypatch, first, later, addopts, label,
+):
+    (tmp_path / "pytest.ini").write_text(f"[pytest]\naddopts = {addopts}\n")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_load.py").write_text(
+        "from pathlib import Path\n\nimport pytest\n\n"
+        f"assert Path('{SANDBOX}/ready.txt').exists()\n\n\n{PASSES}"
+        "\n\ndef test_slow():\n    pass\n\n\n@pytest.mark.skip\ndef test_off():\n    pass\n",
+    )
+    session = run_session(monkeypatch, tmp_path, [
+        turn([write("notes.txt")], [pytest_command(first)]),
+        turn([write("ready.txt")], [pytest_command(later)]),
+    ])
+    assert (session.status, session.execution_verification["status"]) == ("completed", label)
+
+
+@pytest.mark.parametrize("stop", [
+    "pytest.exit('stop')", "pytest.exit('stop', returncode=0)", "raise KeyboardInterrupt",
+])
+def test_aborted_run_is_not_forgotten_when_it_also_names_a_failure(tmp_path, monkeypatch, stop):
+    (tmp_path / "tests").mkdir()
+    ready = f"Path('{SANDBOX}/ready.txt').exists()"
+    (tmp_path / "tests" / "test_a.py").write_text(
+        f"from pathlib import Path\n\n\ndef test_x():\n    assert {ready}\n",
+    )
+    (tmp_path / "tests" / "test_b.py").write_text(
+        "from pathlib import Path\n\nimport pytest\n\n\ndef test_y():\n"
+        f"    if not {ready}:\n        {stop}\n",
+    )
+    for command, label in (("tests/test_a.py", "NOT_VERIFIED"), ("tests/", "VERIFIED")):
+        session = run_session(monkeypatch, tmp_path, [
+            turn([write("notes.txt")], [pytest_command("tests/")]),
+            turn([write("ready.txt")], [pytest_command(command)]),
+        ])
+        verification = session.execution_verification
+        assert (session.status, verification["status"]) == ("completed", label)
+        assert verification["evidence"][1]["aborted"] is True
+        (tmp_path / SANDBOX / "ready.txt").unlink()
+        (tmp_path / SANDBOX / "notes.txt").unlink()
+
+
+def test_aborted_run_that_reports_success_does_not_pass(tmp_path, monkeypatch):
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_a.py").write_text(
+        f"import pytest\n\n\n{PASSES}\n\ndef test_y():\n    pytest.exit('stop', returncode=0)\n",
+    )
+    session = run_session(monkeypatch, tmp_path, [
+        turn([write("notes.txt")], [pytest_command("tests/")]),
+    ], max_revisions=0)
+    assert session.execution_verification["evidence"][1]["exit_code"] == 0
+    assert (session.status, session.execution_verification["status"]) == ("failed", "NOT_VERIFIED")
+
+
+def test_internal_error_of_pytest_counts_as_an_aborted_run(tmp_path):
+    (tmp_path / "conftest.py").write_text(
+        "def pytest_runtest_logfinish(nodeid):\n"
+        "    if 'test_b' in nodeid:\n        raise RuntimeError('broken plugin')\n",
+    )
+    (tmp_path / "test_a.py").write_text(FAILS)
+    (tmp_path / "test_b.py").write_text(PASSES)
+    result = run_pytest(tmp_path, "test_a.py", "test_b.py")
+    assert (result["exit_code"], result["aborted"]) == (3, True)
+    assert result["failed_tests"] == ["test_a.py::test_x"]
+
+
+def test_stop_at_a_failure_or_a_broken_file_is_not_an_aborted_run(tmp_path):
+    (tmp_path / "test_a.py").write_text(FAILS)
+    (tmp_path / "test_b.py").write_text("import missing_module\n")
+    assert "aborted" not in run_pytest(tmp_path, "test_a.py", "-x")
+    assert "aborted" not in run_pytest(tmp_path, "test_b.py")
+
+
+def test_recording_does_not_change_coverage_results(tmp_path):
+    (tmp_path / "test_name.py").write_text(
+        "import sys\n\n\ndef test_x():\n"
+        "    plugin = sys.modules['_afde_pytest_report']\n"
+        "    assert plugin.pytest_configure.__code__.co_filename == '<afde-pytest-report>'\n",
+    )
+    assert run_pytest(tmp_path, "test_name.py")["exit_code"] == 0
+
+    pytest.importorskip("pytest_cov")
+    (tmp_path / "pytest.ini").write_text("[pytest]\naddopts = --cov --cov-fail-under=100\n")
+    result = run_pytest(tmp_path, "test_name.py")
+    assert result["exit_code"] == 0, result["stdout"]
+    assert "afde" not in result["stdout"]
+
+
+def test_parameter_that_looks_like_a_class_settles_nothing(tmp_path, monkeypatch):
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_c.py").write_text(
+        "from pathlib import Path\n\nimport pytest\n\n\n"
+        "@pytest.mark.parametrize('value', ['1', '1]::y'])\ndef test_c(value):\n"
+        f"    if value == '1' and Path('{SANDBOX}/skip.txt').exists():\n"
+        "        pytest.skip('off')\n    assert value != '1'\n",
+    )
+    command = pytest_command("tests/test_c.py")
+    session = run_session(monkeypatch, tmp_path, [
+        turn([write("notes.txt")], [command]), turn([write("skip.txt")], [command]),
+    ])
+    assert (session.status, session.execution_verification["status"]) == ("failed", "NOT_VERIFIED")
+
+
+def test_name_that_cannot_be_written_as_text_does_not_stop_the_session(tmp_path, monkeypatch):
+    (tmp_path / "pytest.ini").write_text(
+        "[pytest]\naddopts = -p no:cacheprovider\n"
+        "disable_test_id_escaping_and_forfeit_all_rights_to_community_support = True\n",
+    )
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_n.py").write_text(
+        "import pytest\n\n\n@pytest.mark.parametrize('value', [1], ids=['\\udc80'])\n"
+        "def test_x(value):\n    pass\n",
+    )
+    session = run_session(monkeypatch, tmp_path, [
+        turn([write("notes.txt")], [pytest_command("tests/test_n.py")]),
+    ])
+    assert (session.status, session.execution_verification["status"]) == ("completed", "VERIFIED")
 
 
 def test_renamed_test_completes_but_is_not_verified(tmp_path, monkeypatch):
@@ -701,8 +829,9 @@ def test_timed_out_run_does_not_fail_a_session_that_passes_later(tmp_path):
 
 
 @pytest.mark.parametrize("content", [
-    None, "", "{", "[]", '{"whole": true}', '{"root": ".", "whole": true, "outcomes": {"a::b": 1}}',
-    '{"root": 1, "whole": true, "outcomes": {"a::b": ["passed"]}}',
+    None, "", "{", "[]", '{"aborted": false}',
+    '{"aborted": false, "stopped": false, "partial": [], "outcomes": {"a::b": 1}}',
+    '{"aborted": false, "stopped": false, "partial": [1], "outcomes": {"a::b": ["passed"]}}',
 ])
 def test_missing_or_broken_report_names_no_test(tmp_path, content):
     report = tmp_path / "report.json"
@@ -717,21 +846,24 @@ def run_pytest(root, *arguments):
     ))
 
 
-@pytest.mark.parametrize(("arguments", "addopts", "groups"), [
-    (["tests/"], "", [".", "tests", "tests/test_a.py"]),
+@pytest.mark.parametrize(("arguments", "addopts", "files"), [
+    (["tests/"], "", ["tests/test_a.py"]),
     (["tests/test_a.py::test_x"], "", []),
+    (["tests/test_a.py", "tests/test_b.py::test_x"], "", ["tests/test_a.py"]),
     (["tests/", "-x"], "", []),
     (["tests/"], "--maxfail=1", []),
-    (["tests/"], "-k test_a", []),
+    (["tests/"], "-k test_b", []),
+    (["tests/"], "-k test_a", ["tests/test_a.py"]),
+    (["tests/"], "-k test_x", []),
 ])
 def test_only_a_run_of_whole_files_shows_that_a_missing_test_is_gone(
-    tmp_path, arguments, addopts, groups,
+    tmp_path, arguments, addopts, files,
 ):
     (tmp_path / "pytest.ini").write_text(f"[pytest]\naddopts = {addopts}\n")
     (tmp_path / "tests").mkdir()
-    (tmp_path / "tests" / "test_a.py").write_text(PASSES)
+    (tmp_path / "tests" / "test_a.py").write_text(f"{PASSES}\n\ndef test_other():\n    pass\n")
     (tmp_path / "tests" / "test_b.py").write_text(FAILS)
-    assert run_pytest(tmp_path, *arguments)["passed_groups"] == groups
+    assert run_pytest(tmp_path, *arguments)["whole_files"] == files
 
 
 @pytest.mark.parametrize(("failed", "later", "config", "status", "label"), [
@@ -781,6 +913,35 @@ def test_a_test_is_identified_by_its_file(
     assert (session.status, session.execution_verification["status"]) == (status, label)
 
 
+@pytest.mark.parametrize(("first", "later", "status", "label"), [
+    ("a/tests tests/test_f.py", f"a/tests {SANDBOX}/test_z.py", "failed", "NOT_VERIFIED"),
+    ("a/tests tests/", "tests/", "completed", "VERIFIED"),
+    ("tests/", "a/tests tests/", "completed", "VERIFIED"),
+])
+@pytest.mark.parametrize("loads", [True, False])
+def test_a_file_outside_the_root_folder_of_pytest_keeps_its_name(
+    tmp_path, monkeypatch, loads, first, later, status, label,
+):
+    """Only the subproject has settings, so pytest takes it as root for every file."""
+    for folder in ("a/tests", "tests"):
+        (tmp_path / folder).mkdir(parents=True)
+    (tmp_path / "a" / "pytest.ini").write_text("[pytest]\n")
+    (tmp_path / "a" / "tests" / "test_a.py").write_text(PASSES)
+    (tmp_path / "tests" / "test_f.py").write_text(
+        "from pathlib import Path\n\n"
+        f"READY = (Path(__file__).parents[1] / '{SANDBOX}/ready.txt').exists()\n"
+        f"assert READY or {loads}\n\n\ndef test_f():\n    assert READY\n",
+    )
+    repair = write("ready.txt") if label == "VERIFIED" else write("test_z.py", (
+        "def test_f():\n    assert 1 == 1\n"
+    ))
+    session = run_session(monkeypatch, tmp_path, [
+        turn([write("notes.txt")], [["python", "-m", "pytest", *first.split(), "-q"]]),
+        turn([repair], [["python", "-m", "pytest", *later.split(), "-q"]]),
+    ])
+    assert (session.status, session.execution_verification["status"]) == (status, label)
+
+
 def test_tests_whose_names_look_the_same_when_masked_stay_apart(tmp_path, monkeypatch):
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_t.py").write_text(
@@ -825,17 +986,23 @@ def test_tests_see_the_environment_that_they_would_see_without_the_report(
     assert result["failed_tests"] == []
 
 
-def test_report_folder_that_cannot_be_created_leaves_the_result_unknown(tmp_path, monkeypatch):
-    def fail(**_):
-        raise FileNotFoundError("no temporary folder")
+@pytest.mark.parametrize("name", [None, f"with{os.pathsep}separator"])
+def test_report_folder_that_cannot_be_used_leaves_the_result_unknown(tmp_path, monkeypatch, name):
+    def make(**_):
+        if name is None:
+            raise FileNotFoundError("no temporary folder")
+        (tmp_path / name).mkdir()
+        return str(tmp_path / name)
 
-    monkeypatch.setattr("real_worker_runtime.controlled_execution.mkdtemp", fail)
+    monkeypatch.setattr("real_worker_runtime.controlled_execution.mkdtemp", make)
     session = run_session(monkeypatch, tmp_path, [
         turn([write("test_a.py", PASSES)], [pytest_command("test_a.py")]),
     ])
+    assert session.execution_verification["evidence"][1]["exit_code"] == 0
     assert (session.status, session.execution_verification["status"]) == (
         "completed", "NOT_VERIFIED",
     )
+    assert name is None or not (tmp_path / name).exists()
 
 
 def test_report_folder_is_removed(tmp_path, monkeypatch):

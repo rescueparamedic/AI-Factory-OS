@@ -565,7 +565,13 @@ def _report_folder() -> Path | None:
     folder = None
     try:
         folder = Path(mkdtemp(prefix="afde-pytest-"))
-        shutil.copyfile(Path(__file__).with_name("pytest_report_plugin.py"), folder / f"{_PLUGIN}.py")
+        if os.pathsep in str(folder):
+            raise OSError("PYTHONPATH cannot hold this folder")
+        source = Path(__file__).with_name("pytest_report_plugin.py").read_text(encoding="utf-8")
+        # Without a real file name, the plugin stays out of coverage results.
+        (folder / f"{_PLUGIN}.py").write_text(
+            f"exec(compile({source!r}, '<afde-pytest-report>', 'exec'))\n", encoding="utf-8",
+        )
     except OSError:
         if folder is not None:
             shutil.rmtree(folder, ignore_errors=True)
@@ -590,33 +596,40 @@ def _command_environment(report_folder: Path | None = None) -> dict[str, str]:
 
 
 def _pytest_result(report: Path, root: Path) -> dict[str, Any]:
-    """Read the result of each test, named by its real file instead of pytest's root.
+    """Read the result of each test, named by its real file.
 
-    After a run of whole files, ``passed_tests`` also names each folder, file, and
-    class in which every reported test passed, and ``passed_groups`` names those
-    with at least one passed test.
+    ``passed_tests`` also names each folder, file, and class in which every reported
+    test passed, and ``passed_groups`` those with at least one passed test.
+    ``whole_files`` are the files among them that ran completely, so that a test
+    missing from one no longer exists.
     """
 
     outcomes: dict[str, set[str]] = {}
     files: dict[str, str] = {}
+
+    def name_file(file: str) -> str:
+        if file not in files:
+            target = Path(file).resolve()
+            files[file] = (target.relative_to(root) if _inside(target, root) else target).as_posix()
+        return files[file]
+
     try:
         content = json.loads(report.read_text(encoding="utf-8"))
-        whole = content["whole"] is True
+        aborted, stopped = content["aborted"] is True, content["stopped"] is True
+        partial = {name_file(file) for file in content["partial"]}
         for node, kinds in content["outcomes"].items():
             file, separator, test = node.partition("::")
-            if file not in files:
-                target = (Path(content["root"]) / file).resolve()
-                files[file] = (target.relative_to(root) if _inside(target, root) else target).as_posix()
-            outcomes.setdefault(files[file] + separator + test, set()).update(kinds)
+            outcomes.setdefault(name_file(file) + separator + test, set()).update(kinds)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}
     failed = {name for name, kinds in outcomes.items() if "failed" in kinds}
     passed = {name for name, kinds in outcomes.items() if kinds == {"passed"}}
     skipped = outcomes.keys() - passed - failed
     with_passed, with_other = (
-        {group for name in names for group in _test_groups(name)} if whole else set()
+        {group for name in names for group in _test_groups(name)}
         for names in (passed, outcomes.keys() - passed)
     )
+    ran_whole = set() if stopped else {name.split("::", 1)[0] for name in passed} - partial
     return {
         "tests_passed": len(passed),
         "tests_skipped": len(skipped),
@@ -624,12 +637,16 @@ def _pytest_result(report: Path, root: Path) -> dict[str, Any]:
         "passed_tests": _stored_names(passed | with_passed - with_other),
         "skipped_tests": _stored_names(skipped),
         "passed_groups": _stored_names(with_passed),
+        "whole_files": _stored_names(ran_whole),
+        **({"aborted": True} if aborted else {}),
     }
 
 
 def _test_groups(name: str) -> list[str]:
     """Return the folders, the file, and the classes that contain a test."""
-    file, *parts = name.split("::")
+    file, _, test = name.partition("::")
+    # The parameters after "[" can contain any text.
+    parts = test.split("[", 1)[0].split("::")
     return [
         *(parent.as_posix() for parent in Path(file).parents), file,
         *("::".join([file, *parts[:count]]) for count in range(1, len(parts))),
@@ -637,12 +654,13 @@ def _test_groups(name: str) -> list[str]:
 
 
 def _stored_names(names: set[str]) -> list[str]:
-    """Mask secrets, and keep names apart that would look the same afterwards."""
-    return sorted(
-        name if (masked := _sanitize(name)) == name
-        else f"{masked}#{sha256(name.encode('utf-8', 'replace')).hexdigest()[:8]}"
-        for name in names
-    )
+    """Make names safe to store, and keep apart those that would look the same then."""
+    stored = []
+    for name in names:
+        raw = name.encode("utf-8", "backslashreplace")
+        safe = _sanitize(raw.decode("utf-8"))
+        stored.append(safe if safe == name else f"{safe}#{sha256(raw).hexdigest()[:8]}")
+    return sorted(stored)
 
 
 def _safe_git_path(value: str, root: Path) -> bool:

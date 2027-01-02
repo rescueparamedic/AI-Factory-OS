@@ -10,10 +10,13 @@
 - A failed test whose file is moved stays open, and the session ends as failed.
   So does a test that is run by a name that changes with every run.
 - A file that could not be loaded counts as repaired for the label only when all
-  of its tests pass. With a permanently skipped test in it, the session completes
-  but is not verified.
-- If the temporary folder for test results cannot be created, the tests still run
-  but the session is not verified.
+  of its tests that ran pass. With a permanently skipped test in it, the session
+  completes but is not verified.
+- If the temporary folder for test results cannot be used, or the settings of a
+  project turn the recording plugin off, the tests still run but the session is
+  not verified.
+- When pytest-xdist runs the tests, the recording plugin sees only their node ids.
+  A file outside the root folder of pytest can then be named wrongly.
 - When several sessions run at the same time, a test that starts pytest on a path
   in the system temporary folder can fail, because pytest lists that folder while
   another session removes its own result folder from it.

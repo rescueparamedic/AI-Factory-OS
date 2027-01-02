@@ -17,8 +17,9 @@
   already finished session is not changed.
 - No new Capability, no breaking public contract change, and no schema change.
   `execution_verification` gains the optional field `reason`, test evidence gains
-  `tests_passed`, `tests_skipped`, `failed_tests`, `repaired_tests`, and
-  `replaced_tests`, and the QA output gains `unresolved_test_failures`.
+  `tests_passed`, `tests_skipped`, `failed_tests`, `repaired_tests`,
+  `replaced_tests`, and `aborted`, and the QA output gains
+  `unresolved_test_failures`.
 
 ## AFDE-6.24 Generated Code Execution Safety
 

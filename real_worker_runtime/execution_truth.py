@@ -105,11 +105,13 @@ def record_repeated_tests(
         passed = set(item.pop("passed_tests", []))
         skipped = set(item.pop("skipped_tests", []))
         groups = set(item.pop("passed_groups", []))
+        whole = set(item.pop("whole_files", []))
         if repaired := passed.intersection(failed):
             item["repaired_tests"] = sorted(repaired)
+        # A file that could not be loaded is in groups once one of its tests passes.
         if replaced := {
-            name for name in failed
-            if name.split("::", 1)[0] in groups and name not in passed | skipped
+            name for name in failed if name in groups
+            or name.split("::", 1)[0] in whole and name not in passed | skipped
         }:
             item["replaced_tests"] = sorted(replaced)
         failed += item.get("failed_tests", [])
@@ -134,12 +136,12 @@ def unresolved_test_failures(
         ):
             failed.pop(name, None)
         failed.update(dict.fromkeys(item.get("failed_tests", []), item))
-        if item.get("exit_code") != 0 and not item.get("failed_tests"):
+        if item.get("aborted") or item.get("exit_code") != 0 and not item.get("failed_tests"):
             unnamed.append(item)
         elif _is_passed_test(item) and not item.get("tests_skipped"):
             unnamed = [other for other in unnamed if other.get("argv") != item.get("argv")]
-    # A missing file or a timeout names no failed test, so for the status any
-    # test that passed after the last file change is enough.
+    # A missing file, a timeout, or an aborted run does not name what is left open,
+    # so for the status any test that passed after the last file change is enough.
     if not by_name and _passed_after_last_change(evidence):
         unnamed = []
     return list({id(item): item for item in [*failed.values(), *unnamed]}.values())
@@ -212,7 +214,10 @@ def _passed_after_last_change(evidence: list[dict[str, Any]]) -> bool:
 
 
 def _is_passed_test(evidence: dict[str, Any]) -> bool:
-    if not is_test_execution(evidence) or evidence.get("exit_code") != 0:
+    if (
+        not is_test_execution(evidence) or evidence.get("exit_code") != 0
+        or evidence.get("aborted")
+    ):
         return False
     # pytest also exits with 0 when every test was skipped.
     return (
