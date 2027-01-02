@@ -8,13 +8,20 @@
 - A test file or `conftest.py` runs inside the pytest process, so its code could
   change the result report. Preventing that needs an isolated process.
 - A failed test whose file is moved stays open, and the session ends as failed.
-  So does a test that is run by a name that changes with every run.
+  So does a test that is run by a name that changes with every run, and a renamed
+  test while only a part of its file is run.
+- A test or fixture that sets `session.shouldstop` ends a run early without a
+  trace. Once the failed tests of that run are repaired, the session is verified,
+  although the remaining tests never ran.
 - A file that could not be loaded counts as repaired for the label only when all
   of its tests that ran pass. With a permanently skipped test in it, the session
   completes but is not verified.
 - If the temporary folder for test results cannot be used, or the settings of a
   project turn the recording plugin off, the tests still run but the session is
-  not verified.
+  not verified. If a test failed first, it ends as failed, also after the repair.
+- When a test file raises `KeyboardInterrupt` while it is loaded, the recording
+  plugin adds a warning to the output. With `filterwarnings = error`, pytest then
+  ends with exit code 3 instead of 2. The run is aborted in both cases.
 - When pytest-xdist runs the tests, the recording plugin sees only their node ids.
   A file outside the root folder of pytest can then be named wrongly.
 - When several sessions run at the same time, a test that starts pytest on a path
@@ -40,7 +47,8 @@
 - `redact_command` does not mask a bare `sk-` key. A denied command that contains
   one is saved with it in the session and evidence files. The result views mask
   it there, but show the request text, the names of changed files, and the output
-  of test runs unmasked, as before. Masking knows only common forms of secrets.
+  of test runs unmasked, as before. Masking knows only common forms of secrets,
+  and it also cuts some harmless names, such as `TestToken::test_x`.
 
 ## AFDE-6.24 Generated Code Execution Safety
 

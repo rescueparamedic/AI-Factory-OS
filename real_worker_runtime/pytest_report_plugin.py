@@ -65,14 +65,23 @@ class _Recorder:
 
     def _add(self, report):
         if report.outcome in {"passed", "failed", "skipped"}:
-            file, separator, test = report.nodeid.partition("::")
-            # A report from another process can lack the real file.
-            file = getattr(report, "afde_file", None) or os.path.join(
-                str(self.config.rootpath), file,
-            )
-            kinds = self.outcomes.setdefault(file + separator + test, [])
+            kinds = self.outcomes.setdefault(self._name(report), [])
             if report.outcome not in kinds:
                 kinds.append(report.outcome)
+
+    def _name(self, report):
+        file, separator, test = report.nodeid.partition("::")
+        # A report from another process can lack the real file.
+        real = getattr(report, "afde_file", None) or os.path.join(
+            str(self.config.rootpath), file,
+        )
+        # pytest starts a node id with the file, and "::" follows for a test. Any
+        # other one was chosen by the project, so all of it tells tests apart.
+        if os.path.basename(file) not in {"", ".", os.path.basename(real)} or (
+            not separator and report.when != "collect"
+        ):
+            return f"{real}::{report.nodeid}"
+        return real + separator + test
 
     def pytest_keyboard_interrupt(self, excinfo):
         # pytest also uses this to stop after errors that the report names.
@@ -82,6 +91,8 @@ class _Recorder:
     def pytest_internalerror(self):
         self.aborted = True
 
+    # Before the hooks of the project, which can end the process.
+    @pytest.hookimpl(hookwrapper=True, tryfirst=True)
     def pytest_sessionfinish(self, session):
         content = {
             "aborted": self.aborted,
@@ -93,3 +104,4 @@ class _Recorder:
                 json.dump(content, stream)
         except OSError:
             pass
+        yield

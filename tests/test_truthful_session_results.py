@@ -651,6 +651,97 @@ def test_file_that_could_not_load_is_settled_when_its_tests_pass(
     assert (session.status, session.execution_verification["status"]) == ("completed", label)
 
 
+OWN_NODE_IDS = """
+from pathlib import Path
+
+import pytest
+
+
+class Check(pytest.Item):
+    def runtest(self):
+        assert self.name != "a" or Path("controlled_execution/ready.txt").exists()
+
+
+class Group(pytest.Collector):
+    def collect(self):
+        assert self.name != "a" or Path("controlled_execution/ready.txt").exists()
+        yield Check.from_parent(self, name="b")
+
+
+class Checks(pytest.File):
+    def collect(self):
+        for name in "ab":
+            yield KIND.from_parent(self, name=name, nodeid=f"NODE_ID")
+
+
+def pytest_collect_file(parent, file_path):
+    if file_path.suffix == ".yaml":
+        return Checks.from_parent(parent, path=file_path)
+"""
+
+
+@pytest.mark.parametrize(("repair", "later", "status", "label"), [
+    ("other.txt", "tests/checks.yaml::b", "failed", "NOT_VERIFIED"),
+    ("ready.txt", "tests/", "completed", "VERIFIED"),
+])
+@pytest.mark.parametrize(("kind", "node_id"), [
+    ("Check", "check-{name}"), ("Check", "{name}::check"), ("Group", "group-{name}"),
+    ("Check", "{'checks.yaml' if name == 'a' else name}"),
+])
+def test_tests_to_which_a_project_gives_its_own_node_ids_stay_apart(
+    tmp_path, monkeypatch, kind, node_id, repair, later, status, label,
+):
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "checks.yaml").write_text("")
+    (tmp_path / "tests" / "conftest.py").write_text(
+        OWN_NODE_IDS.replace("KIND", kind).replace("NODE_ID", node_id),
+    )
+    session = run_session(monkeypatch, tmp_path, [
+        turn([write("notes.txt")], [pytest_command("tests/")]),
+        turn([write(repair)], [pytest_command(later)]),
+    ])
+    assert (session.status, session.execution_verification["status"]) == (status, label)
+
+
+def test_report_without_the_real_file_is_named_from_the_root_folder_of_pytest(tmp_path):
+    """As from a process of pytest-xdist, which does not load the recording plugin."""
+    (tmp_path / "part" / "tests").mkdir(parents=True)
+    (tmp_path / "part" / "pytest.ini").write_text("[pytest]\n")
+    (tmp_path / "part" / "tests" / "test_a.py").write_text(PASSES)
+    (tmp_path / "part" / "conftest.py").write_text(
+        "import pytest\n\n\n@pytest.hookimpl(tryfirst=True)\n"
+        "def pytest_runtest_logreport(report):\n    del report.afde_file\n",
+    )
+    result = run_pytest(tmp_path, "part/tests/test_a.py")
+    assert "part/tests/test_a.py::test_x" in result["passed_tests"]
+
+
+@pytest.mark.parametrize("end", [
+    "os._exit(int(exitstatus))", "pytest.exit('done', returncode=int(exitstatus))",
+])
+@pytest.mark.parametrize("order", [
+    "", "@pytest.hookimpl(tryfirst=True)\n", "@pytest.hookimpl(hookwrapper=True)\n",
+])
+def test_project_that_ends_the_process_after_its_tests_keeps_the_result(
+    tmp_path, monkeypatch, order, end,
+):
+    (tmp_path / "tests" / "unit").mkdir(parents=True)
+    (tmp_path / "tests" / "unit" / "conftest.py").write_text(
+        f"import os\n\nimport pytest\n\n\n{order}"
+        f"def pytest_sessionfinish(session, exitstatus):\n    {end}\n"
+        f"{'    yield' if 'wrapper' in order else ''}\n",
+    )
+    (tmp_path / "tests" / "unit" / "test_a.py").write_text(
+        "from pathlib import Path\n\n\ndef test_x():\n"
+        f"    assert Path('{SANDBOX}/ready.txt').exists()\n",
+    )
+    session = run_session(monkeypatch, tmp_path, [
+        turn([write("notes.txt")], [pytest_command("tests/")]),
+        turn([write("ready.txt")], [pytest_command("tests/")]),
+    ])
+    assert (session.status, session.execution_verification["status"]) == ("completed", "VERIFIED")
+
+
 @pytest.mark.parametrize(("first", "later", "addopts", "label"), [
     ("tests/test_load.py::test_x", "tests/test_load.py::test_x", "", "VERIFIED"),
     ("tests/test_load.py", "tests/test_load.py::test_x", "", "VERIFIED"),
@@ -719,7 +810,7 @@ def test_internal_error_of_pytest_counts_as_an_aborted_run(tmp_path):
     (tmp_path / "test_a.py").write_text(FAILS)
     (tmp_path / "test_b.py").write_text(PASSES)
     result = run_pytest(tmp_path, "test_a.py", "test_b.py")
-    assert (result["exit_code"], result["aborted"]) == (3, True)
+    assert (result["exit_code"], result["aborted"], result["whole_files"]) == (3, True, [])
     assert result["failed_tests"] == ["test_a.py::test_x"]
 
 
