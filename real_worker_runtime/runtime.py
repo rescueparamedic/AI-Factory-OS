@@ -22,7 +22,11 @@ from .errors import (
     RuntimeSessionError,
 )
 from .event_stream import EventStream
-from .execution_truth import apply_execution_truth_contract, claimed_qa_failures
+from .execution_truth import (
+    apply_execution_truth_contract, describe_evidence, is_test_execution,
+    mask_action, qa_failures, record_repeated_tests, unresolved_test_failures,
+    verification_result,
+)
 from .message_bus import MessageBus
 from .models import RuntimeSession, WorkerResult, WorkerState
 from .provider_bridge import ProviderBridge
@@ -105,6 +109,7 @@ class RealWorkerRuntime:
         rejected = store.reject(approval_id, reason=safe_message(reason))
         session.status = "blocked"
         session.current_activity = "Controlled execution approval rejected"
+        _record_verification(session)
         session.pending_approval = _approval_summary(rejected)
         session.updated_at = _now()
         artifact_store = ArtifactStore(self.root, session.session_id)
@@ -274,6 +279,7 @@ class RealWorkerRuntime:
                        "approved controlled execution failed", observed)
             session.status = "failed"
             session.error = f"Approved execution failed safely: {observed.get('status')}"
+            _record_verification(session)
             session.updated_at = _now()
             artifact_store.json("session.json", session.to_dict())
             events.emit("APPROVED_EXECUTION_FAILED", request.source_worker, observed.get("status", "failed"))
@@ -404,30 +410,21 @@ class RealWorkerRuntime:
                     ),
                     automation_bridge,
                 )
-                result.output, findings = apply_execution_truth_contract(definition.worker_id, result.output, evidence)
-                session.truth_contract_findings.extend(findings)
-                _merge_execution_evidence(session, evidence)
-            blocked_observation = next((
-                item for item in evidence.get("execution_evidence", [])
-                if item.get("status") in {"DENIED", "PREIMAGE_MISMATCH"}
-            ), None)
+                result.output = _record_worker_truth(
+                    session, definition.worker_id, result.output, evidence,
+                )
+            blocked_observation = _blocked_observation(evidence)
             if role_result is not None and role_request is not None:
                 role_result.output = dict(result.output)
                 role_result.evidence_references = _role_evidence_references(
                     role_result, evidence,
                 )
-                if pending_request is not None:
+                if blocked_observation is not None:
+                    _set_role_blocked(role_result, blocked_observation)
+                elif pending_request is not None:
                     _set_role_waiting_approval(role_result)
-                elif blocked_observation is not None:
-                    role_result.state = RoleExecutionState.FAILED
-                    role_result.handoff_target = ""
-                    role_result.failure_code = "controlled_execution_blocked"
-                    role_result.exception_type = "ControlledExecutionBlocked"
-                    role_result.error = safe_message(
-                        blocked_observation.get("policy_reason")
-                        or blocked_observation.get("status")
-                    )
-                    role_result.cause_reference = "execution_evidence:latest"
+                else:
+                    _route_observed_test_failure(role_result)
                 try:
                     role_result = orchestrator.record_role_result(
                         role_result, role_request,
@@ -473,31 +470,9 @@ class RealWorkerRuntime:
                     context.runtime_task.record_evidence(item)
                 _sync_runtime_task(session, context, store)
             if result.status != "completed":
-                controlled_block = (
-                    role_result is not None
-                    and role_result.failure_code == "controlled_execution_blocked"
-                )
-                _fail_task(
+                _stop_after_worker_failure(
                     session, context, store, events, definition.worker_id,
-                    result.error or "worker execution failed",
-                    failure_code=(
-                        "controlled_execution_blocked"
-                        if controlled_block else "role_execution_failed"
-                    ),
-                    exception_type=(
-                        "ControlledExecutionBlocked"
-                        if controlled_block else "RoleExecutionError"
-                    ),
-                    lifecycle_target=(
-                        RuntimeLifecycleStatus.BLOCKED
-                        if controlled_block else RuntimeLifecycleStatus.FAILED
-                    ),
-                )
-                session.status = "blocked" if controlled_block else "failed"
-                session.error = result.error
-                events.emit(
-                    "CONTROLLED_EXECUTION_BLOCKED" if controlled_block else "PROVIDER_ERROR",
-                    definition.worker_id, result.error,
+                    result.error or "worker execution failed", result, role_result,
                 )
                 break
             session.workers[definition.worker_id] = "completed"
@@ -524,7 +499,7 @@ class RealWorkerRuntime:
                     decision.target_state, definition.worker_id, decision.target_worker,
                     "development completed; forwarding to QA",
                 )
-            if definition.worker_id == "qa_worker" and claimed_qa_failures(result.output):
+            if definition.worker_id == "qa_worker" and qa_failures(result.output):
                 events.emit(
                     "QA_COMPLETED", definition.worker_id, "QA requested revision",
                     **_task_event_fields(context.runtime_task),
@@ -703,17 +678,20 @@ class RealWorkerRuntime:
                         ),
                         automation_bridge,
                     )
-                    retry.output, findings = apply_execution_truth_contract(
-                        retry_id, retry.output, evidence,
+                    retry.output = _record_worker_truth(
+                        session, retry_id, retry.output, evidence,
                     )
-                    session.truth_contract_findings.extend(findings)
-                    _merge_execution_evidence(session, evidence)
                 role_result.output = dict(retry.output)
                 role_result.evidence_references = _role_evidence_references(
                     role_result, evidence,
                 )
-                if pending is not None:
+                blocked_observation = _blocked_observation(evidence)
+                if blocked_observation is not None:
+                    _set_role_blocked(role_result, blocked_observation)
+                elif pending is not None:
                     _set_role_waiting_approval(role_result)
+                else:
+                    _route_observed_test_failure(role_result)
                 try:
                     role_result = orchestrator.record_role_result(
                         role_result, role_request,
@@ -721,7 +699,7 @@ class RealWorkerRuntime:
                 except (InvalidRoleResult, RoleExecutionError) as exc:
                     role_result = _failed_role_result(role_request, exc)
                     orchestrator.record_role_result(role_result, role_request)
-                    retry = role_result.to_worker_result()
+                retry = role_result.to_worker_result()
                 _sync_runtime_task(session, context, events.store)
                 _emit_role_event(events, "ROLE_RESULT_RECORDED", role_result)
                 _emit_role_event(
@@ -745,13 +723,10 @@ class RealWorkerRuntime:
                     retry_id, "runtime", "WORKER_OUTPUT", retry.summary, retry.output,
                 )
                 if retry.status != "completed":
-                    _fail_task(
+                    _stop_after_worker_failure(
                         session, context, events.store, events, retry_id,
-                        "revision worker failed",
+                        "revision worker failed", retry, role_result,
                     )
-                    session.status = "failed"
-                    session.error = retry.error
-                    events.emit("PROVIDER_ERROR", retry_id, retry.error)
                     return False
                 session.workers[retry_id] = "completed"
                 metadata = retry.output.get("_provider", {})
@@ -791,7 +766,7 @@ class RealWorkerRuntime:
                         "development revision completed; forwarding to QA",
                         {"revision_count": orchestrator.revision_count},
                     )
-            if not claimed_qa_failures(context["outputs"]["qa_worker"]):
+            if not qa_failures(context["outputs"]["qa_worker"]):
                 qa_reference = _latest_role_result_reference(context.runtime_task)
                 qa_decision = orchestrator.accept_qa(
                     "QA accepted revised development result", qa_reference,
@@ -964,8 +939,7 @@ class RealWorkerRuntime:
                 revision_index=int(context.revision),
             )
             _emit_lifecycle_transition(events, task)
-        if session.execution_verification["verified_changed_files"] and session.execution_verification["verified_test_executions"]:
-            session.execution_verification["status"] = "VERIFIED"
+        _record_verification(session)
         session.execution_verification["findings"] = [item["classification"] for item in session.truth_contract_findings]
         session.progress = 100 if session.status == "completed" else session.progress
         session.updated_at = _now()
@@ -1112,6 +1086,7 @@ def _execute_proposals(executor, worker_id, output, root, approval_context=None,
             }
             evidence["execution_evidence"].append(observed)
             return evidence, None, observed
+        waiting = None
         for result in results:
             observed = dict(result.evidence)
             observed.update({
@@ -1120,16 +1095,28 @@ def _execute_proposals(executor, worker_id, output, root, approval_context=None,
                 "tool_action_type": result.action_type,
             })
             evidence["execution_evidence"].append(observed)
-            if result.status == "WAITING_APPROVAL":
-                return evidence, result.execution_request, observed
+            # Every action already ran, so later ones are recorded even after a wait.
+            if result.status == "WAITING_APPROVAL" and waiting is None:
+                waiting = (result.execution_request, observed)
             if result.status == "SUCCEEDED" and observed.get("changed"):
                 evidence["verified_changed_files"].append(observed["relative_path"])
-            if result.action_type == "TEST_RUN" and result.status in {"SUCCEEDED", "FAILED"}:
+            if is_test_execution(observed):
                 evidence["verified_test_executions"].append(observed)
-        return evidence, None, None
+        evidence["execution_evidence"].extend(
+            _not_run_evidence(item, "Structured actions replace the older request form.")
+            for key in _REQUEST_KEYS.values() for item in _requests(output, key)
+        )
+        return (evidence, *(waiting or (None, None)))
+    evidence["execution_evidence"].extend(
+        _not_run_evidence(item, "This worker cannot make this kind of request.")
+        for owner, key in _REQUEST_KEYS.items() if owner != worker_id
+        for item in _requests(output, key)
+    )
     if worker_id == "development_worker":
-        for item in output.get("proposed_file_writes", []):
+        writes = _requests(output, _REQUEST_KEYS[worker_id])
+        for index, item in enumerate(writes):
             if not isinstance(item, dict):
+                evidence["execution_evidence"].append(_not_run_evidence(item, "Malformed request."))
                 continue
             relative_path = item.get("relative_path", "")
             expected_hash = _current_hash(root, relative_path)
@@ -1140,19 +1127,55 @@ def _execute_proposals(executor, worker_id, output, root, approval_context=None,
             observed = executor.execute(request, approval_context)
             evidence["execution_evidence"].append(observed)
             if observed.get("status") == "WAITING_APPROVAL":
+                evidence["execution_evidence"].extend(
+                    _not_run_evidence(skipped, "An earlier action needed approval.")
+                    for skipped in writes[index + 1:]
+                )
                 return evidence, request, observed
             if observed.get("status") == "SUCCEEDED" and observed.get("changed"):
                 evidence["verified_changed_files"].append(observed["relative_path"])
     if worker_id == "qa_worker":
-        for item in output.get("requested_test_executions", []):
+        for item in _requests(output, _REQUEST_KEYS[worker_id]):
             if not isinstance(item, dict) or not isinstance(item.get("argv"), list):
+                evidence["execution_evidence"].append(_not_run_evidence(item, "Malformed request."))
                 continue
             request = ExecutionRequest.command_run(item["argv"], worker_id, item.get("purpose", ""))
             observed = executor.execute(request, approval_context)
             evidence["execution_evidence"].append(observed)
-            if observed.get("status") in {"SUCCEEDED", "FAILED"}:
+            if is_test_execution(observed):
                 evidence["verified_test_executions"].append(observed)
     return evidence, None, None
+
+
+_REQUEST_KEYS = {
+    "development_worker": "proposed_file_writes", "qa_worker": "requested_test_executions",
+}
+
+
+def _requests(output, key):
+    value = output.get(key) if isinstance(output, dict) else None
+    return value if isinstance(value, list) else [] if value is None else [value]
+
+
+def _not_run_evidence(item, reason):
+    """Record a requested action that was left out, so that it does not disappear."""
+    request = item if isinstance(item, dict) else {"argv": item}
+    argv = request.get("argv")
+    if "relative_path" in request:
+        action = f"afde-controlled-file-write {request['relative_path']}"
+    else:
+        action = " ".join(map(str, argv)) if isinstance(argv, list) else str(argv)
+    return {
+        "status": "NOT_RUN", "policy_reason": reason,
+        "normalized_action": mask_action(action),
+    }
+
+
+def _blocked_observation(evidence):
+    return next((
+        item for item in evidence.get("execution_evidence", [])
+        if item.get("status") in {"DENIED", "PREIMAGE_MISMATCH"}
+    ), None)
 
 
 def _initialize_runtime_task(session, context, task_id, store, events):
@@ -1424,6 +1447,58 @@ def _set_role_waiting_approval(result: RoleExecutionResult) -> None:
     })
 
 
+def _set_role_blocked(result: RoleExecutionResult, observation) -> None:
+    result.state = RoleExecutionState.FAILED
+    result.handoff_target = ""
+    result.failure_code = "controlled_execution_blocked"
+    result.exception_type = "ControlledExecutionBlocked"
+    result.error = safe_message(
+        observation.get("policy_reason") or observation.get("status")
+    )
+    result.cause_reference = "execution_evidence:latest"
+
+
+def _route_observed_test_failure(result: RoleExecutionResult) -> None:
+    """QA chose its next step before its tests ran; a failure overrides that choice."""
+    developer = RuntimeRole.DEVELOPER.worker_id
+    if (
+        result.role is not RuntimeRole.QA or result.handoff_target == developer
+        or not result.output.get("unresolved_test_failures")
+    ):
+        return
+    result.handoff_target = developer
+    result.history.append({
+        "state": result.state.value,
+        "timestamp": _now(),
+        "handoff_target": result.handoff_target,
+        "error": "",
+    })
+
+
+def _stop_after_worker_failure(
+    session, context, store, events, worker_id, reason, result, role_result,
+):
+    blocked = (
+        role_result is not None
+        and role_result.failure_code == "controlled_execution_blocked"
+    )
+    if blocked:
+        _fail_task(
+            session, context, store, events, worker_id, result.error or reason,
+            failure_code="controlled_execution_blocked",
+            exception_type="ControlledExecutionBlocked",
+            lifecycle_target=RuntimeLifecycleStatus.BLOCKED,
+        )
+    else:
+        _fail_task(session, context, store, events, worker_id, reason)
+    session.status = "blocked" if blocked else "failed"
+    session.error = result.error
+    events.emit(
+        "CONTROLLED_EXECUTION_BLOCKED" if blocked else "PROVIDER_ERROR",
+        worker_id, result.error,
+    )
+
+
 def _role_evidence_references(result, evidence):
     references = list(result.evidence_references)
     for key in (
@@ -1475,11 +1550,15 @@ def _latest_role_result_reference(task):
 
 
 def _qa_revision_reason(output):
+    reasons = list(dict.fromkeys(
+        f"Test failed: {describe_evidence(item)}"
+        for item in output.get("unresolved_test_failures", [])
+    ))
     issues = output.get("issues", [])
     if isinstance(issues, list):
-        reasons = [item for item in issues if isinstance(item, str) and item]
-        if reasons:
-            return "; ".join(reasons[:10])
+        reasons += [item for item in issues if isinstance(item, str) and item]
+    if reasons:
+        return "; ".join(reasons[:10])
     results = output.get("claimed_test_results", {})
     recommendation = results.get("recommendation") if isinstance(results, dict) else None
     return str(recommendation or "QA requested development revision")
@@ -1583,10 +1662,32 @@ def _current_hash(root, relative_path):
     return sha256(target.read_bytes()).hexdigest() if target.is_file() else None
 
 
+def _record_worker_truth(session, worker_id, output, evidence):
+    record_repeated_tests(
+        session.execution_verification.get("evidence", []), evidence["execution_evidence"],
+    )
+    _merge_execution_evidence(session, evidence)
+    normalized, findings = apply_execution_truth_contract(worker_id, output, {
+        **evidence,
+        "unresolved_test_failures": unresolved_test_failures(
+            session.execution_verification["evidence"],
+        ),
+    })
+    session.truth_contract_findings.extend(findings)
+    return normalized
+
+
 def _merge_execution_evidence(session, evidence):
     session.execution_verification["verified_changed_files"].extend(evidence.get("verified_changed_files", []))
     session.execution_verification["verified_test_executions"].extend(evidence.get("verified_test_executions", []))
     session.execution_verification.setdefault("evidence", []).extend(evidence.get("execution_evidence", []))
+
+
+def _record_verification(session):
+    verification = session.execution_verification
+    verification["status"], verification["reason"] = verification_result(
+        session.status, verification.get("evidence", []),
+    )
 
 
 def _write_partial_artifacts(store, context, session):
@@ -1634,10 +1735,15 @@ def _truthful_report(session, context):
     qa = context["outputs"].get("qa_worker", {})
     documentation = context["outputs"].get("documentation_worker", {})
     findings = ", ".join(sorted({item["classification"] for item in session.truth_contract_findings})) or "None"
+    actions = "\n".join(
+        f"- {describe_evidence(item)}" for item in session.execution_verification.get("evidence", [])
+    ) or "None"
     return (
         "# Real Worker Runtime Report\n\n"
         f"Session: `{session.session_id}`\n\nOrchestration status: **{session.status.upper()}**\n\n"
-        f"Execution verification: **{session.execution_verification['status']}**\n\nRequest: {session.request}\n\n"
+        f"Execution verification: **{session.execution_verification['status']}**\n\n"
+        f"Verification reason: {session.execution_verification['reason']}\n\nRequest: {session.request}\n\n"
+        f"## Runtime Observed Actions\n\n{actions}\n\n"
         "## Plan\n\n" + "\n".join(f"- {item}" for item in plan.get("tasks", [])) + "\n\n"
         "## Provider Development Claims\n\n"
         f"{implementation.get('implementation_summary', '')}\n\nProposed files: {implementation.get('proposed_files', [])}\n\n"

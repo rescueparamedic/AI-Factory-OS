@@ -1,5 +1,36 @@
 # Decision Log
 
+## 2026-12-31 - AFDE-6.25 Truthful Session Results
+
+`AD-AFDE-6.25-001`, judging a session by observed results, approved by the
+Product Owner:
+
+- An observed test failure starts a QA revision. Correcting only the label was
+  rejected because a session with a failing test would still end as completed.
+  Ending the session at the first failure was rejected because the worker could
+  not repair its own mistake.
+- With a live provider, each such revision adds calls. They stay within the
+  existing limit of one revision by default.
+- The label is computed in one place from the ordered execution evidence. A
+  worker claim can make the result worse, never better.
+- A failed test is settled only when the same test passes later. Comparing the
+  commands and the number of passed tests was tried and rejected in review: a
+  skipped test could still be settled, and an honest repair could still fail.
+- A test that is gone when its file is run as a whole, as after a rename,
+  settles the status but not the label. A run that does not name what is left
+  open, such as a wrong file name, a timeout, or an aborted run, also affects only
+  the label once another test passes after the last file change.
+- A test is identified by its real file and its name. The JUnit report and the
+  node ids of pytest were tried and rejected in review: they name a file from a
+  root folder that changes with each command, so a different test could settle a
+  failure. When the part of a node id before `::` does not end with the name of
+  the file, the whole node id counts as the name of the test.
+- The recording plugin is requested through the environment, so that the command
+  runs exactly as it was approved. The plugin restores the environment before any
+  test is loaded.
+- A denied action blocks the session even when another action needs approval.
+  Asking first was rejected because the session could not be verified anyway.
+
 ## 2026-12-30 - AFDE-6.24 Generated Code Execution Safety
 
 `AD-AFDE-6.24-001`, running AI-written files, approved by the Product Owner:

@@ -7,6 +7,7 @@ from dataclasses import asdict
 import json
 import math
 from pathlib import Path
+import sys
 
 from approval_guardian import ApprovalGuardian, ApprovalRequest
 from sprint_auto_runner import SprintAutoRunner
@@ -600,10 +601,17 @@ def cmd_runtime_export(args):
 
 
 def _print_operator(value, json_output=False):
-    if json_output:
-        print(render_operator_json(value))
-    else:
-        print(render_result(value))
+    text = render_operator_json(value) if json_output else render_result(value)
+    encoding = sys.stdout.encoding or "utf-8"
+    try:
+        text.encode(encoding)
+    except UnicodeEncodeError:
+        # A file name from a worker must not stop the result from being shown.
+        text = (
+            json.dumps(value.to_dict(), indent=2) if json_output
+            else text.encode(encoding, "backslashreplace").decode(encoding)
+        )
+    print(text)
 
 
 def _operator_failure(args, error):

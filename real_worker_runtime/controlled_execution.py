@@ -8,8 +8,10 @@ import json
 import os
 from pathlib import Path, PureWindowsPath
 import re
+import shutil
 import subprocess
 import sys
+from tempfile import mkdtemp
 from time import monotonic
 from typing import Any, Callable, Mapping
 from uuid import uuid4
@@ -32,6 +34,8 @@ _SHELLS = {"powershell", "powershell.exe", "pwsh", "cmd", "cmd.exe", "bash", "sh
 _NETWORK = {"curl", "curl.exe", "wget", "ssh", "scp", "ftp", "invoke-webrequest"}
 _META = {"|", "||", "&&", ";", ">", ">>", "<"}
 _PYTEST = ("python", "-m", "pytest")
+_PLUGIN = "_afde_pytest_report"
+_REPORT_NAME = "report.json"
 
 
 class ActionType(str, Enum):
@@ -367,20 +371,30 @@ class ControlledExecutor:
             execution_argv = [sys.executable, policy.resolved_target]
         else:
             execution_argv = [sys.executable, *request.argv[1:], *added_arguments]
+        tests: dict[str, Any] = {}
+        folder = _report_folder() if policy.classification == "SAFE_PYTEST" else None
         try:
             completed = self.runner(
                 execution_argv, cwd=self.root, capture_output=True, text=True,
-                timeout=self.timeout_seconds, shell=False, env=_command_environment(),
+                timeout=self.timeout_seconds, shell=False, env=_command_environment(folder),
             )
             exit_code = int(completed.returncode); stdout = completed.stdout or ""; stderr = completed.stderr or ""
         except subprocess.TimeoutExpired as exc:
             timed_out = True; exit_code = 124; stdout = _as_text(exc.stdout); stderr = _as_text(exc.stderr) or "Command timed out."
+        finally:
+            if folder is not None:
+                tests = _pytest_result(folder / _REPORT_NAME, self.root)
+                shutil.rmtree(folder, ignore_errors=True)
+        if policy.classification == "SAFE_SANDBOX_PYTHON":
+            script = Path(policy.resolved_target).relative_to(self.root).as_posix()
+            tests = {"failed_tests" if exit_code else "passed_tests": [script]}
         completed_at = datetime.now().astimezone()
         return self._base(request, policy, "SUCCEEDED" if exit_code == 0 else "FAILED") | {
             "argv": list(request.argv), "started_at": started.isoformat(timespec="seconds"),
             "completed_at": completed_at.isoformat(timespec="seconds"),
             "duration_ms": int((monotonic() - clock) * 1000), "exit_code": exit_code,
             "timed_out": timed_out, "stdout": _sanitize(stdout), "stderr": _sanitize(stderr),
+            **tests,
             **({"added_arguments": added_arguments} if added_arguments else {}),
         }
 
@@ -546,8 +560,107 @@ def _skip_generated_files(argv: tuple[str, ...], root: Path) -> list[str]:
     return [f"--ignore={directory}" for directory in sandbox_directories(root)]
 
 
-def _command_environment() -> dict[str, str]:
-    return {name: value for name, value in os.environ.items() if name.upper() != "OPENAI_API_KEY"}
+def _report_folder() -> Path | None:
+    """Prepare a temporary folder with the report plugin; without it, results stay unknown."""
+    folder = None
+    try:
+        folder = Path(mkdtemp(prefix="afde-pytest-"))
+        if os.pathsep in str(folder):
+            raise OSError("PYTHONPATH cannot hold this folder")
+        source = Path(__file__).with_name("pytest_report_plugin.py").read_text(encoding="utf-8")
+        # Without a real file name, the plugin stays out of coverage results.
+        (folder / f"{_PLUGIN}.py").write_text(
+            f"exec(compile({source!r}, '<afde-pytest-report>', 'exec'))\n", encoding="utf-8",
+        )
+    except OSError:
+        if folder is not None:
+            shutil.rmtree(folder, ignore_errors=True)
+        return None
+    return folder
+
+
+def _command_environment(report_folder: Path | None = None) -> dict[str, str]:
+    environment = {name: value for name, value in os.environ.items() if name.upper() != "OPENAI_API_KEY"}
+    if report_folder is not None:
+        # Set beside the command, which runs exactly as approved. The plugin
+        # restores both variables before any test is loaded.
+        environment["AFDE_PYTEST_REPORT"] = str(report_folder / _REPORT_NAME)
+        for name, value, separator in (
+            ("PYTHONPATH", str(report_folder), os.pathsep), ("PYTEST_PLUGINS", _PLUGIN, ","),
+        ):
+            original = environment.get(name)
+            if original is not None:
+                environment[f"AFDE_ORIGINAL_{name}"] = original
+            environment[name] = separator.join(filter(None, (value, original)))
+    return environment
+
+
+def _pytest_result(report: Path, root: Path) -> dict[str, Any]:
+    """Read the result of each test, named by its real file.
+
+    ``passed_tests`` also names each folder, file, and class in which every reported
+    test passed, and ``passed_groups`` those with at least one passed test.
+    ``whole_files`` are the files among them that ran completely, so that a test
+    missing from one no longer exists.
+    """
+
+    outcomes: dict[str, set[str]] = {}
+    files: dict[str, str] = {}
+
+    def name_file(file: str) -> str:
+        if file not in files:
+            target = Path(file).resolve()
+            files[file] = (target.relative_to(root) if _inside(target, root) else target).as_posix()
+        return files[file]
+
+    try:
+        content = json.loads(report.read_text(encoding="utf-8"))
+        aborted, stopped = content["aborted"] is True, content["stopped"] is True
+        partial = {name_file(file) for file in content["partial"]}
+        for node, kinds in content["outcomes"].items():
+            file, separator, test = node.partition("::")
+            outcomes.setdefault(name_file(file) + separator + test, set()).update(kinds)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+    failed = {name for name, kinds in outcomes.items() if "failed" in kinds}
+    passed = {name for name, kinds in outcomes.items() if kinds == {"passed"}}
+    skipped = outcomes.keys() - passed - failed
+    with_passed, with_other = (
+        {group for name in names for group in _test_groups(name)}
+        for names in (passed, outcomes.keys() - passed)
+    )
+    ran_whole = set() if stopped else {name.split("::", 1)[0] for name in passed} - partial
+    return {
+        "tests_passed": len(passed),
+        "tests_skipped": len(skipped),
+        "failed_tests": _stored_names(failed),
+        "passed_tests": _stored_names(passed | with_passed - with_other),
+        "skipped_tests": _stored_names(skipped),
+        "passed_groups": _stored_names(with_passed),
+        "whole_files": _stored_names(ran_whole),
+        **({"aborted": True} if aborted else {}),
+    }
+
+
+def _test_groups(name: str) -> list[str]:
+    """Return the folders, the file, and the classes that contain a test."""
+    file, _, test = name.partition("::")
+    # The parameters after "[" can contain any text.
+    parts = test.split("[", 1)[0].split("::")
+    return [
+        *(parent.as_posix() for parent in Path(file).parents), file,
+        *("::".join([file, *parts[:count]]) for count in range(1, len(parts))),
+    ]
+
+
+def _stored_names(names: set[str]) -> list[str]:
+    """Make names safe to store, and keep apart those that would look the same then."""
+    stored = []
+    for name in names:
+        raw = name.encode("utf-8", "backslashreplace")
+        safe = _sanitize(raw.decode("utf-8"))
+        stored.append(safe if safe == name else f"{safe}#{sha256(raw).hexdigest()[:8]}")
+    return sorted(stored)
 
 
 def _safe_git_path(value: str, root: Path) -> bool:

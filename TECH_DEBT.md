@@ -1,5 +1,69 @@
 # Technical Debt
 
+## AFDE-6.25 Truthful Session Results
+
+- `VERIFIED` says that a test passed after the last file change, not that the
+  test covers the request. QA chooses the test, and a sandbox script that only
+  prints text counts as one.
+- A test file or `conftest.py` runs inside the pytest process, so its code could
+  change the result report. Preventing that needs an isolated process.
+- A failed test whose file is moved stays open, and the session ends as failed.
+  So does a test that is run by a name that changes with every run, and a renamed
+  test while only a part of its file is run.
+- A node id that a project changed, or that belongs to an item with its own
+  `path`, can contain a folder that depends on the root folder of pytest. When two
+  commands have different root folders, the repair of such a test is not
+  recognized, and the session ends as failed or not verified. Leaving that folder
+  out of the name was tried in review and settles these cases.
+- Node ids of a project that differ only in front of the file name, such as
+  `linux/x.yaml::check` and `windows/x.yaml::check`, share one name, so that one
+  can settle the failure of the other.
+- A project that ends the process in a session fixture, or in a hook wrapper for
+  `pytest_sessionfinish` that is marked `tryfirst`, can prevent the result report.
+  The session is then not verified, and a repaired failure ends as failed.
+- When a `pytest_sessionfinish` hook of a project raises an error, the recording
+  plugin adds lines to the traceback. The stored error output is cut at a fixed
+  length, so it can then lack the error itself. The exit code stays the same.
+- A test or fixture that sets `session.shouldstop` ends a run early without a
+  trace. Once the failed tests of that run are repaired, the session is verified,
+  although the remaining tests never ran.
+- A file that could not be loaded counts as repaired for the label only when all
+  of its tests that ran pass. With a permanently skipped test in it, the session
+  completes but is not verified.
+- If the temporary folder for test results cannot be used, or the settings of a
+  project turn the recording plugin off, the tests still run but the session is
+  not verified. If a test failed first, it ends as failed, also after the repair.
+- When a test file raises `KeyboardInterrupt` while it is loaded, the recording
+  plugin adds a warning to the output. With `filterwarnings = error`, pytest then
+  ends with exit code 3 instead of 2. The run is aborted in both cases.
+- When pytest-xdist runs the tests, the recording plugin sees only their node ids.
+  A file outside the root folder of pytest can then be named wrongly.
+- When several sessions run at the same time, a test that starts pytest on a path
+  in the system temporary folder can fail, because pytest lists that folder while
+  another session removes its own result folder from it.
+- The saved evidence of a test run lists the name of every test that ran, so a run
+  over the whole repository makes those files larger.
+- When a file write needs approval, the writes listed after it are not run, also
+  after the approval. The session records them as `NOT_RUN` and is not verified.
+  Running them belongs with resuming approved commands. Structured actions differ:
+  each one is judged and run on its own, so later ones still run.
+- These cases leave a session completed but not verified: a repeated action ID, a
+  failure to write evidence after a command ran, a denied structured action by
+  the PM worker, and a failing test requested by the Documentation worker.
+- An approved write whose content equals the current file ends the session as
+  failed. Revisions start more often now, so this can appear more often.
+- A session that ends at a rejected or outdated approval has a recorded reason
+  but no `final_report.md`. The dashboard shows a blocked session as `Failed`.
+- A command that needs approval during QA is neither offered for approval nor
+  run. The session is not verified, but it can still end as completed.
+- `factory-demo` prints the session status without the verification label, except
+  with `--json`.
+- `redact_command` does not mask a bare `sk-` key. A denied command that contains
+  one is saved with it in the session and evidence files. The result views mask
+  it there, but show the request text, the names of changed files, and the output
+  of test runs unmasked, as before. Masking knows only common forms of secrets,
+  and it also cuts some harmless names, such as `TestToken::test_x`.
+
 ## AFDE-6.24 Generated Code Execution Safety
 
 - Tests with real code that a live provider writes into the sandbox cannot run.
@@ -14,11 +78,6 @@
   `python controlled_execution/<file>.py` without reading the file. This affects
   the Sprint Auto Runner, whose steps come from a definition file, not from an
   AI worker.
-- `RealWorkerRuntime._run_revision` does not check for a denied action, unlike
-  the first run, so a denial during a QA revision can end the session as
-  completed. The session is also labelled `VERIFIED` as soon as one file changed
-  and one command ran, even when a requested test was denied. Resolve this
-  before enabling a live provider.
 - A workspace whose own pytest settings name `controlled_execution`, for example
   in `testpaths`, still loads generated files in a run over repository tests.
   This repository does not, and an AI worker cannot write those settings files
@@ -67,7 +126,8 @@ Other open items:
   denied. The Sprint Auto Runner's protected-branch check also misses
   `refs/heads/<branch>`.
 - The command parser follows POSIX quoting. A shell with other rules, such as
-  `cmd.exe` with single quotes, can split the same text differently.
+  `cmd.exe` with single quotes, can split the same text differently. PowerShell
+  also splits at Unicode spaces such as U+00A0, which Approval Guardian does not.
 - `PROTECTED_BRANCHES` lists `main` and `master` but not `develop`, and
   controlled execution stages files on any branch.
 - The credential rule judges names only. Backups such as `settings.json.bak` and

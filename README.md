@@ -204,8 +204,10 @@ small local validation allowlist. Executable sandbox Python is restricted to
 literal `print(...)` statements for the deterministic MVP proof.
 
 Executor observations—not provider claims—populate `verified_changed_files` and
-`verified_test_executions`. This is a bounded validation bridge, not autonomous
-coding or unrestricted repository modification.
+`verified_test_executions`. A session is labelled `VERIFIED` only when a test
+passed after the last file change and nothing failed, was denied, or was left
+out. This is a bounded validation bridge, not autonomous coding or unrestricted
+repository modification.
 
 ## 1. ZIP 저장 위치
 다운로드한 ZIP 파일을 아래 폴더에 저장합니다.
