@@ -7,10 +7,18 @@
   prints text counts as one.
 - A test file or `conftest.py` runs inside the pytest process, so its code could
   change the result report. Preventing that needs an isolated process.
-- A failed test that is renamed together with its class, or whose file is moved,
-  stays open, and the session ends as failed.
-- The saved evidence of a structured test action lists the name of every test
-  that ran, so a run over the whole repository makes that file larger.
+- A failed test whose file is moved stays open, and the session ends as failed.
+  So does a test that is run by a name that changes with every run.
+- A file that could not be loaded counts as repaired for the label only when all
+  of its tests pass. With a permanently skipped test in it, the session completes
+  but is not verified.
+- If the temporary folder for test results cannot be created, the tests still run
+  but the session is not verified.
+- When several sessions run at the same time, a test that starts pytest on a path
+  in the system temporary folder can fail, because pytest lists that folder while
+  another session removes its own result folder from it.
+- The saved evidence of a test run lists the name of every test that ran, so a run
+  over the whole repository makes those files larger.
 - When a file write needs approval, the writes listed after it are not run, also
   after the approval. The session records them as `NOT_RUN` and is not verified.
   Running them belongs with resuming approved commands. Structured actions differ:
@@ -28,8 +36,8 @@
   with `--json`.
 - `redact_command` does not mask a bare `sk-` key. A denied command that contains
   one is saved with it in the session and evidence files. The result views mask
-  it there, but show the request text and the names of changed files unmasked, as
-  before.
+  it there, but show the request text, the names of changed files, and the output
+  of test runs unmasked, as before. Masking knows only common forms of secrets.
 
 ## AFDE-6.24 Generated Code Execution Safety
 

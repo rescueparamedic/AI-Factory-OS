@@ -18,9 +18,9 @@
 - Fixed the operator commands never showing execution evidence, describing every
   completed session the same way, and stopping with an error when the console
   cannot show a file name.
-- Changed pytest runs to also write a result report to a temporary folder, which
-  is read and removed. The Runtime takes the result of each test from it, not
-  from the printed text.
+- Changed pytest runs to load a small plugin that records the result of each test
+  in a temporary folder, which is read and removed. The Runtime takes results
+  from it, not from the printed text.
 - Changed `verified_test_executions` to list only pytest and sandbox script runs.
   Other commands stay in the execution evidence.
 

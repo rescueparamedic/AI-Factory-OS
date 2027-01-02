@@ -16,12 +16,16 @@ Product Owner:
 - A failed test is settled only when the same test passes later. Comparing the
   commands and the number of passed tests was tried and rejected in review: a
   skipped test could still be settled, and an honest repair could still fail.
-- A test that is gone while the rest of its module passes, as after a rename,
+- A test that is gone when its file is run as a whole, as after a rename,
   settles the status but not the label. A run that names no failed test, such as
   a wrong file name or a timeout, also affects only the label once another test
   passes after the last file change.
-- The pytest report is requested through the environment, so that the command
-  runs exactly as it was approved.
+- A test is identified by its real file and its name. The JUnit report of pytest
+  was tried and rejected in review: it names a test from a root folder that
+  changes with each command, so a different test could settle a failure.
+- The recording plugin is requested through the environment, so that the command
+  runs exactly as it was approved. The plugin restores the environment before any
+  test is loaded.
 - A denied action blocks the session even when another action needs approval.
   Asking first was rejected because the session could not be verified anyway.
 

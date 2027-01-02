@@ -2,13 +2,16 @@
 import io
 import json
 import subprocess
+from pathlib import Path
 
 import pytest
 
 from afde.cli import main
 from afde.operator import OperatorService
 from real_worker_runtime import RealWorkerRuntime
-from real_worker_runtime.controlled_execution import ControlledExecutor, _pytest_result
+from real_worker_runtime.controlled_execution import (
+    ControlledExecutor, ExecutionRequest, _pytest_result,
+)
 from real_worker_runtime.execution_truth import (
     describe_evidence, unresolved_test_failures, verification_result,
 )
@@ -524,8 +527,10 @@ def test_session_that_ends_at_the_approval_records_why_it_is_not_verified(
 
 SECRETS = [
     "--key", "sk-FAKEFAKE1234567890", "api_key=FAKEVALUE123", "\x1b[2J\U0001f600",
-    "sk-\x00FAKEFAKE12", "ghp_FAKEFAKE1234567890", "--token", "FAKEVALUE1", "secret=FAKEVALUE2",
+    "sk-\x00FAKEFAKE12", "api\x00_key=FAKEVALUE5", "ghp_FAKEFAKE1234567890",
+    "--token", "FAKEVALUE1", "secret=FAKEVALUE2",
     "https://user:FAKEVALUE3@example.com", "Authorization:", "Bearer", "FAKEVALUE4",
+    "-u", "user:FAKEVALUE6", "glpat-FAKEFAKE1234",
 ]
 
 
@@ -647,8 +652,8 @@ def test_renamed_test_completes_but_is_not_verified(tmp_path, monkeypatch):
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_named.py").write_text(
         "from pathlib import Path\n\n\n"
-        f"if Path('{SANDBOX}/ready.txt').exists():\n    def test_new():\n        pass\n"
-        "else:\n    def test_old():\n        assert False\n",
+        f"if Path('{SANDBOX}/ready.txt').exists():\n    class TestNew:\n        def test_new(self):\n            pass\n"
+        "else:\n    class TestOld:\n        def test_old(self):\n            assert False\n",
     )
     command = pytest_command("tests/test_named.py")
     session = run_session(monkeypatch, tmp_path, [
@@ -695,21 +700,156 @@ def test_timed_out_run_does_not_fail_a_session_that_passes_later(tmp_path):
         assert verification_result("completed", [changed, slow, later])[0] == label
 
 
-@pytest.mark.parametrize("content", [None, "", "<a", "<?xml version='1.0' encoding='nope'?><a/>"])
+@pytest.mark.parametrize("content", [
+    None, "", "{", "[]", '{"whole": true}', '{"root": ".", "whole": true, "outcomes": {"a::b": 1}}',
+    '{"root": 1, "whole": true, "outcomes": {"a::b": ["passed"]}}',
+])
 def test_missing_or_broken_report_names_no_test(tmp_path, content):
-    report = tmp_path / "report.xml"
+    report = tmp_path / "report.json"
     if content is not None:
         report.write_text(content)
-    assert _pytest_result(report, 0, narrowed=False) == {}
+    assert _pytest_result(report, tmp_path) == {}
 
 
-def test_only_a_passing_run_shows_that_a_missing_test_is_gone(tmp_path):
-    report = tmp_path / "report.xml"
-    report.write_text("<a><testcase classname='tests.test_a' name='test_x'/></a>")
+def run_pytest(root, *arguments):
+    return ControlledExecutor(root).execute(ExecutionRequest.command_run(
+        ["python", "-m", "pytest", *arguments], "qa_worker", "check",
+    ))
 
-    assert "tests.test_a" in _pytest_result(report, 0, narrowed=False)["passed_groups"]
-    assert _pytest_result(report, 1, narrowed=False)["passed_groups"] == []
-    assert _pytest_result(report, 0, narrowed=True)["passed_groups"] == []
+
+@pytest.mark.parametrize(("arguments", "addopts", "groups"), [
+    (["tests/"], "", [".", "tests", "tests/test_a.py"]),
+    (["tests/test_a.py::test_x"], "", []),
+    (["tests/", "-x"], "", []),
+    (["tests/"], "--maxfail=1", []),
+    (["tests/"], "-k test_a", []),
+])
+def test_only_a_run_of_whole_files_shows_that_a_missing_test_is_gone(
+    tmp_path, arguments, addopts, groups,
+):
+    (tmp_path / "pytest.ini").write_text(f"[pytest]\naddopts = {addopts}\n")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_a.py").write_text(PASSES)
+    (tmp_path / "tests" / "test_b.py").write_text(FAILS)
+    assert run_pytest(tmp_path, *arguments)["passed_groups"] == groups
+
+
+@pytest.mark.parametrize(("failed", "later", "config", "status", "label"), [
+    pytest.param(
+        "tests/test_r.py", "controlled_execution/q/tests/test_r.py", "",
+        "failed", "NOT_VERIFIED", id="other-file-under-another-pytest-root",
+    ),
+    pytest.param(
+        "a/tests/test_r.py", "b/tests/test_r.py", "",
+        "failed", "NOT_VERIFIED", id="same-name-in-two-subprojects",
+    ),
+    pytest.param(
+        "a/b/tests/test_r.py", "a.b/tests/test_r.py", "[pytest]\n",
+        "failed", "NOT_VERIFIED", id="folder-name-with-a-dot",
+    ),
+    pytest.param(
+        "a/tests/test_r.py", "a/tests/ tests/", "[pytest]\n",
+        "completed", "VERIFIED", id="same-file-under-another-pytest-root",
+    ),
+])
+def test_a_test_is_identified_by_its_file(
+    tmp_path, monkeypatch, failed, later, config, status, label,
+):
+    names = ("tests", f"{SANDBOX}/q/tests", "a/tests", "b/tests", "a/b/tests", "a.b/tests")
+    for name in names:
+        folder = tmp_path / name
+        folder.mkdir(parents=True)
+        # Each subproject moves the folder from which pytest names its tests.
+        (folder.parent / ("pytest.ini" if name[0] in "ab" else "setup.py")).write_text(
+            "[pytest]\n" if name[0] in "ab" else "",
+        )
+        (folder / "test_r.py").write_text(
+            PASSES if f"{name}/test_r.py" != failed else
+            f"from pathlib import Path\n\n\ndef test_x():\n"
+            f"    assert (Path(__file__).parents[{len(Path(name).parts)}] / '{SANDBOX}/ready.txt')"
+            ".exists()\n",
+        )
+    (tmp_path / "setup.py").unlink()
+    if config:
+        (tmp_path / "pytest.ini").write_text(config)
+    ready = "ready.txt" if label == "VERIFIED" else "other.txt"
+    monkeypatch.setenv("PYTEST_ADDOPTS", "--import-mode=importlib")
+    session = run_session(monkeypatch, tmp_path, [
+        turn([write("notes.txt")], [["python", "-m", "pytest", failed, "-q"]]),
+        turn([write(ready)], [["python", "-m", "pytest", *later.split(), "-q"]]),
+    ])
+    assert (session.status, session.execution_verification["status"]) == (status, label)
+
+
+def test_tests_whose_names_look_the_same_when_masked_stay_apart(tmp_path, monkeypatch):
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_t.py").write_text(
+        "import pytest\n\n\n@pytest.mark.parametrize('value', ['token=1', 'token=2'])\n"
+        "def test_x(value):\n    assert value == 'token=2'\n",
+    )
+    session = run_session(monkeypatch, tmp_path, [
+        turn([write("notes.txt")], [pytest_command("tests/test_t.py::test_x[token=1]")]),
+        turn([write("more.txt")], [pytest_command("tests/test_t.py::test_x[token=2]")]),
+    ])
+    verification = session.execution_verification
+    assert (session.status, verification["status"]) == ("failed", "NOT_VERIFIED")
+    assert "token=1" not in str(verification["evidence"][1]["failed_tests"])
+
+
+@pytest.mark.parametrize("already_set", [False, True])
+def test_tests_see_the_environment_that_they_would_see_without_the_report(
+    tmp_path, monkeypatch, already_set,
+):
+    values = {"PYTHONPATH": str(tmp_path / "extra"), "PYTEST_PLUGINS": "extra_plugin"}
+    for name, value in values.items():
+        monkeypatch.setenv(name, value) if already_set else monkeypatch.delenv(name, raising=False)
+    (tmp_path / "extra").mkdir()
+    (tmp_path / "extra" / "extra_plugin.py").write_text("LOADED = True\n")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_nested.py").write_text(FAILS)
+    (tmp_path / "tests" / "test_environment.py").write_text(
+        "import os\nimport subprocess\nimport sys\n\nimport pytest\n\n\n"
+        "def test_environment():\n"
+        f"    for name, value in {values!r}.items():\n"
+        f"        assert os.environ.get(name) == (value if {already_set} else None)\n"
+        "    assert not [name for name in os.environ if name.startswith('AFDE_')]\n"
+        "    assert not [item for item in sys.path if 'afde-pytest-' in item]\n"
+        f"    assert ('extra_plugin' in sys.modules) is {already_set}\n\n\n"
+        "def test_nested():\n"
+        "    assert pytest.main(['tests/test_nested.py', '-q']) == 1\n"
+        "    command = [sys.executable, '-m', 'pytest', 'tests/test_nested.py', '-q']\n"
+        "    assert subprocess.run(command, env={**os.environ, 'PYTHONPATH': ''}).returncode == 1\n",
+    )
+    result = run_pytest(tmp_path, "tests/test_environment.py", "-q")
+    assert (result["exit_code"], result["tests_passed"]) == (0, 2), result["stdout"]
+    assert result["failed_tests"] == []
+
+
+def test_report_folder_that_cannot_be_created_leaves_the_result_unknown(tmp_path, monkeypatch):
+    def fail(**_):
+        raise FileNotFoundError("no temporary folder")
+
+    monkeypatch.setattr("real_worker_runtime.controlled_execution.mkdtemp", fail)
+    session = run_session(monkeypatch, tmp_path, [
+        turn([write("test_a.py", PASSES)], [pytest_command("test_a.py")]),
+    ])
+    assert (session.status, session.execution_verification["status"]) == (
+        "completed", "NOT_VERIFIED",
+    )
+
+
+def test_report_folder_is_removed(tmp_path, monkeypatch):
+    temporary = tmp_path / "temporary"
+    temporary.mkdir()
+    (tmp_path / "test_slow.py").write_text("import time\n\n\ndef test_x():\n    time.sleep(60)\n")
+    (tmp_path / "test_a.py").write_text(PASSES)
+    monkeypatch.setattr("tempfile.tempdir", str(temporary))
+    request = ExecutionRequest.command_run(
+        ["python", "-m", "pytest", "test_slow.py"], "qa_worker", "check",
+    )
+    assert run_pytest(tmp_path, "test_a.py")["tests_passed"] == 1
+    assert ControlledExecutor(tmp_path, timeout_seconds=3).execute(request)["timed_out"]
+    assert list(temporary.iterdir()) == []
 
 
 @pytest.mark.parametrize(("later", "status", "label"), [
@@ -729,13 +869,19 @@ def test_sandbox_script_is_settled_by_the_same_script(tmp_path, monkeypatch, lat
     assert (session.status, session.execution_verification["status"]) == (status, label)
 
 
-def test_many_failed_tests_are_recorded_by_module(tmp_path):
-    report = tmp_path / "report.xml"
-    report.write_text("<a>" + "".join(
-        f"<testcase classname='tests.test_a' name='test_{index}'><failure/></testcase>"
-        for index in range(51)
-    ) + "</a>")
-    assert _pytest_result(report, 1, narrowed=False)["failed_tests"] == ["tests.test_a"]
+def test_one_of_many_failed_tests_that_is_skipped_later_stays_open(tmp_path, monkeypatch):
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_many.py").write_text(
+        "from pathlib import Path\n\nimport pytest\n\n"
+        f"OFF = Path('{SANDBOX}/skip.txt').exists()\n\n\n"
+        "@pytest.mark.parametrize('value', range(120))\ndef test_x(value):\n"
+        "    if OFF and value == 99:\n        pytest.skip('off')\n    assert OFF\n",
+    )
+    command = pytest_command("tests/test_many.py")
+    session = run_session(monkeypatch, tmp_path, [
+        turn([write("notes.txt")], [command]), turn([write("skip.txt")], [command]),
+    ])
+    assert (session.status, session.execution_verification["status"]) == ("failed", "NOT_VERIFIED")
 
 
 def test_other_command_is_settled_only_when_it_passes_later():
@@ -763,3 +909,4 @@ def test_waiting_action_is_settled_only_by_its_own_later_evidence():
     mismatch = {"status": "PREIMAGE_MISMATCH", "request_id": "EXE-1"}
     assert "PREIMAGE_MISMATCH" in verification_result("failed", [asked, mismatch])[1]
     assert describe_evidence({}) == "UNKNOWN action"
+    assert "::test_login" in describe_evidence({"normalized_action": "a.py::TestAuth::test_login"})

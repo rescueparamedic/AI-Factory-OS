@@ -16,11 +16,12 @@ NOT_VERIFIED = "NOT_VERIFIED"
 _TEST_CLASSIFICATIONS = {"SAFE_PYTEST", "SAFE_SANDBOX_PYTHON"}
 _FINISHED = {"SUCCEEDED", "FAILED", "NO_CHANGE"}
 _SECRET_FORMS = (
-    re.compile(r"(?i)((?:secret|token|passwo?r?d|credential|api[_-]?key|auth)[\w-]*\s*[=:]\s*)\S+"),
-    re.compile(r"(?i)(--?[\w-]*(?:secret|token|passwo?r?d|credential|key|auth)[\w-]*\s+)\S+"),
-    # A "?" stands for a control character that was inside the key.
-    re.compile(r"()\b(?:sk-|gh[pousr]_|github_pat_|AKIA)[\w?-]{8,}"),
+    # "::" separates a class from its test, as in TestAuth::test_login.
+    re.compile(r"(?i)((?:secret|token|passwo?r?d|pwd|credential|api[_-]?key|auth)[\w-]*\s*(?:=|:(?!:))\s*)\S+"),
+    re.compile(r"(?i)(--?[\w-]*(?:secret|token|passwo?r?d|pwd|credential|key|auth)[\w-]*\s+)\S+"),
+    re.compile(r"()\b(?:sk-|gh[pousr]_|github_pat_|glpat-|xox[a-z]-|npm_|AKIA|AIza)[\w-]{8,}"),
     re.compile(r"(://)[^/\s@]+(?=@)"),
+    re.compile(r"(\s-u\s+)\S+:\S+"),
 )
 
 
@@ -120,7 +121,7 @@ def unresolved_test_failures(
     """Return failed test runs that no later run settled.
 
     A failed test is settled when it passes later. Without ``by_name`` it is also
-    settled when its module or class passes without it, as after a rename.
+    settled when its file is run as a whole without it, as after a rename.
     Skipping it, or running only other tests, never settles it.
     """
     failed: dict[str, dict[str, Any]] = {}
@@ -172,7 +173,7 @@ def verification_result(
     ]
     if failures:
         return NOT_VERIFIED, (
-            f"A command failed and was not seen passing later: {describe_evidence(failures[0])}."
+            f"A command failed and was not seen fully repaired later: {describe_evidence(failures[0])}."
         )
     if not any(item.get("changed") for item in evidence):
         return NOT_VERIFIED, "No file was changed."
@@ -195,8 +196,9 @@ def describe_evidence(evidence: dict[str, Any]) -> str:
 
 def mask_action(value: Any) -> str:
     """Put an action on one printable line without its secrets."""
+    # Control characters are removed first, because one inside a secret would hide it.
     text = "".join(
-        char if char.isprintable() else " " if char.isspace() else "?" for char in str(value)
+        char if char.isprintable() else " " if char.isspace() else "" for char in str(value)
     )
     text = safe_message(redact_command(text))
     for pattern in _SECRET_FORMS:
