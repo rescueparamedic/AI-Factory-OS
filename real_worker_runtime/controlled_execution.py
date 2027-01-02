@@ -10,9 +10,11 @@ from pathlib import Path, PureWindowsPath
 import re
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from time import monotonic
 from typing import Any, Callable, Mapping
 from uuid import uuid4
+from xml.etree import ElementTree
 
 from approval_guardian import (
     ApprovalDecision, ApprovalGuardian, ApprovalRequest, ApprovalResult,
@@ -32,6 +34,7 @@ _SHELLS = {"powershell", "powershell.exe", "pwsh", "cmd", "cmd.exe", "bash", "sh
 _NETWORK = {"curl", "curl.exe", "wget", "ssh", "scp", "ftp", "invoke-webrequest"}
 _META = {"|", "||", "&&", ";", ">", ">>", "<"}
 _PYTEST = ("python", "-m", "pytest")
+_MAX_FAILED_NAMES = 50
 
 
 class ActionType(str, Enum):
@@ -367,21 +370,31 @@ class ControlledExecutor:
             execution_argv = [sys.executable, policy.resolved_target]
         else:
             execution_argv = [sys.executable, *request.argv[1:], *added_arguments]
-        try:
-            completed = self.runner(
-                execution_argv, cwd=self.root, capture_output=True, text=True,
-                timeout=self.timeout_seconds, shell=False, env=_command_environment(),
-            )
-            exit_code = int(completed.returncode); stdout = completed.stdout or ""; stderr = completed.stderr or ""
-        except subprocess.TimeoutExpired as exc:
-            timed_out = True; exit_code = 124; stdout = _as_text(exc.stdout); stderr = _as_text(exc.stderr) or "Command timed out."
+        tests: dict[str, Any] = {}
+        with TemporaryDirectory(prefix="afde-pytest-", ignore_cleanup_errors=True) as folder:
+            report = Path(folder) / "report.xml" if policy.classification == "SAFE_PYTEST" else None
+            try:
+                completed = self.runner(
+                    execution_argv, cwd=self.root, capture_output=True, text=True,
+                    timeout=self.timeout_seconds, shell=False, env=_command_environment(report),
+                )
+                exit_code = int(completed.returncode); stdout = completed.stdout or ""; stderr = completed.stderr or ""
+            except subprocess.TimeoutExpired as exc:
+                timed_out = True; exit_code = 124; stdout = _as_text(exc.stdout); stderr = _as_text(exc.stderr) or "Command timed out."
+            if report is not None:
+                tests = _pytest_result(report, exit_code, narrowed="::" in " ".join(request.argv))
+                # pytest prints where the report is, which says nothing about the tests.
+                stdout = re.sub(rf"(?m)^.*{re.escape(Path(folder).name)}.*\n?", "", stdout)
+        if policy.classification == "SAFE_SANDBOX_PYTHON":
+            script = Path(policy.resolved_target).relative_to(self.root).as_posix()
+            tests = {"failed_tests" if exit_code else "passed_tests": [script]}
         completed_at = datetime.now().astimezone()
         return self._base(request, policy, "SUCCEEDED" if exit_code == 0 else "FAILED") | {
             "argv": list(request.argv), "started_at": started.isoformat(timespec="seconds"),
             "completed_at": completed_at.isoformat(timespec="seconds"),
             "duration_ms": int((monotonic() - clock) * 1000), "exit_code": exit_code,
             "timed_out": timed_out, "stdout": _sanitize(stdout), "stderr": _sanitize(stderr),
-            **(_test_counts(stdout) if policy.classification == "SAFE_PYTEST" else {}),
+            **tests,
             **({"added_arguments": added_arguments} if added_arguments else {}),
         }
 
@@ -547,32 +560,62 @@ def _skip_generated_files(argv: tuple[str, ...], root: Path) -> list[str]:
     return [f"--ignore={directory}" for directory in sandbox_directories(root)]
 
 
-def _test_counts(stdout: str) -> dict[str, int]:
-    """Read how many tests passed and failed; empty when pytest does not show it."""
+def _pytest_result(report: Path, exit_code: int, narrowed: bool) -> dict[str, Any]:
+    """Read the result of each test from pytest's report instead of its output.
 
-    lines = stdout.splitlines()
-    for line in reversed(lines):
-        if re.search(r"\w in \d+\.\d+s", line):
-            found = {word: int(count) for count, word in re.findall(r"(\d+) (passed|failed|error)", line)}
-            return {
-                "tests_passed": found.get("passed", 0),
-                "tests_failed": found.get("failed", 0) + found.get("error", 0),
-            }
-    # With more than one -q, pytest leaves out that line and shows only the marks.
-    marks = "".join(
-        match.group(1) for line in lines
-        if (match := re.fullmatch(r"([.FEsxX]+)\s+\[\s*\d+%\]", line.strip()))
-    )
-    if not marks:
+    A test is named ``module::test``. ``passed_tests`` also names each module or
+    class in which every reported test passed. ``passed_groups`` names those with
+    at least one passed test, but only for a run that passed and was not
+    ``narrowed`` to single tests, because only then a missing test is gone.
+    """
+
+    if exit_code not in {0, 1, 2}:
         return {}
+    try:
+        cases = list(ElementTree.parse(report).iter("testcase"))
+    except (OSError, SyntaxError, ValueError, LookupError):
+        return {}
+    outcomes: dict[str, set[str]] = {}
+    for case in cases:
+        # A file that could not be loaded is reported without a class name.
+        group, name = case.get("classname") or "", _sanitize(case.get("name") or "")
+        kinds = {child.tag for child in case}
+        outcomes.setdefault(f"{group}::{name}" if group else name, set()).add(
+            "failed" if kinds & {"failure", "error"}
+            else "skipped" if "skipped" in kinds else "passed"
+        )
+    failed = {name for name, kinds in outcomes.items() if "failed" in kinds}
+    passed = {name for name, kinds in outcomes.items() if kinds == {"passed"}}
+    with_passed, with_other = (
+        {group for name in names for group in _test_groups(name)}
+        for names in (passed, outcomes.keys() - passed)
+    )
+    skipped = outcomes.keys() - passed - failed
+    if len(failed) > _MAX_FAILED_NAMES:
+        failed = {name.split("::", 1)[0] for name in failed}
     return {
-        "tests_passed": marks.count("."),
-        "tests_failed": marks.count("F") + marks.count("E"),
+        "tests_passed": len(passed),
+        "tests_skipped": len(skipped),
+        "failed_tests": sorted(failed),
+        "passed_tests": sorted(passed | with_passed - with_other),
+        "skipped_tests": sorted(skipped),
+        "passed_groups": sorted(with_passed) if exit_code == 0 and not narrowed else [],
     }
 
 
-def _command_environment() -> dict[str, str]:
-    return {name: value for name, value in os.environ.items() if name.upper() != "OPENAI_API_KEY"}
+def _test_groups(name: str) -> list[str]:
+    parts = name.split("::", 1)[0].split(".")
+    return [".".join(parts[:count]) for count in range(1, len(parts) + 1)]
+
+
+def _command_environment(report: Path | None = None) -> dict[str, str]:
+    environment = {name: value for name, value in os.environ.items() if name.upper() != "OPENAI_API_KEY"}
+    if report is not None:
+        # Passed beside the command, so that the command runs exactly as approved.
+        environment["PYTEST_ADDOPTS"] = " ".join(filter(None, (
+            environment.get("PYTEST_ADDOPTS"), f'--junit-xml="{report.as_posix()}"',
+        )))
+    return environment
 
 
 def _safe_git_path(value: str, root: Path) -> bool:

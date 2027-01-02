@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 from copy import deepcopy
-import os
+import re
 from typing import Any
 
 from approval_guardian.audit import redact_command
 
-from .generated_code import SAFE_EXECUTION_DIR
 from .runtime_lifecycle import safe_message
 
 
@@ -16,6 +15,13 @@ VERIFIED = "VERIFIED"
 NOT_VERIFIED = "NOT_VERIFIED"
 _TEST_CLASSIFICATIONS = {"SAFE_PYTEST", "SAFE_SANDBOX_PYTHON"}
 _FINISHED = {"SUCCEEDED", "FAILED", "NO_CHANGE"}
+_SECRET_FORMS = (
+    re.compile(r"(?i)((?:secret|token|passwo?r?d|credential|api[_-]?key|auth)[\w-]*\s*[=:]\s*)\S+"),
+    re.compile(r"(?i)(--?[\w-]*(?:secret|token|passwo?r?d|credential|key|auth)[\w-]*\s+)\S+"),
+    # A "?" stands for a control character that was inside the key.
+    re.compile(r"()\b(?:sk-|gh[pousr]_|github_pat_|AKIA)[\w?-]{8,}"),
+    re.compile(r"(://)[^/\s@]+(?=@)"),
+)
 
 
 def apply_execution_truth_contract(
@@ -89,26 +95,53 @@ def is_test_execution(evidence: dict[str, Any]) -> bool:
     )
 
 
-def unresolved_test_failures(
-    evidence: list[dict[str, Any]], *, same_tests: bool = False,
-) -> list[dict[str, Any]]:
-    """Return failed test runs that no later passing run settled.
+def record_repeated_tests(
+    earlier: list[dict[str, Any]], new: list[dict[str, Any]],
+) -> None:
+    """Replace the test names of each run with the earlier failures that it settles."""
+    failed = [name for item in earlier for name in item.get("failed_tests", [])]
+    for item in new:
+        passed = set(item.pop("passed_tests", []))
+        skipped = set(item.pop("skipped_tests", []))
+        groups = set(item.pop("passed_groups", []))
+        if repaired := passed.intersection(failed):
+            item["repaired_tests"] = sorted(repaired)
+        if replaced := {
+            name for name in failed
+            if name.split("::", 1)[0] in groups and name not in passed | skipped
+        }:
+            item["replaced_tests"] = sorted(replaced)
+        failed += item.get("failed_tests", [])
 
-    By default a later run that includes the failed files settles them. With
-    ``same_tests`` it must be the same run with at least as many passed tests,
-    so that a failed test cannot be settled by skipping it.
+
+def unresolved_test_failures(
+    evidence: list[dict[str, Any]], *, by_name: bool = False,
+) -> list[dict[str, Any]]:
+    """Return failed test runs that no later run settled.
+
+    A failed test is settled when it passes later. Without ``by_name`` it is also
+    settled when its module or class passes without it, as after a rename.
+    Skipping it, or running only other tests, never settles it.
     """
-    unresolved: list[dict[str, Any]] = []
+    failed: dict[str, dict[str, Any]] = {}
+    unnamed: list[dict[str, Any]] = []
     for item in evidence:
         if not is_test_execution(item):
             continue
-        if item.get("exit_code") != 0:
-            unresolved.append(item)
-        elif _is_passed_test(item):
-            unresolved = [
-                failed for failed in unresolved if not _settles(item, failed, same_tests)
-            ]
-    return unresolved
+        for name in item.get("repaired_tests", []) + (
+            [] if by_name else item.get("replaced_tests", [])
+        ):
+            failed.pop(name, None)
+        failed.update(dict.fromkeys(item.get("failed_tests", []), item))
+        if item.get("exit_code") != 0 and not item.get("failed_tests"):
+            unnamed.append(item)
+        elif _is_passed_test(item) and not item.get("tests_skipped"):
+            unnamed = [other for other in unnamed if other.get("argv") != item.get("argv")]
+    # A missing file or a timeout names no failed test, so for the status any
+    # test that passed after the last file change is enough.
+    if not by_name and _passed_after_last_change(evidence):
+        unnamed = []
+    return list({id(item): item for item in [*failed.values(), *unnamed]}.values())
 
 
 def qa_failures(output: dict[str, Any]) -> int:
@@ -134,17 +167,16 @@ def verification_result(
         tuple(item["argv"]): item for item in evidence
         if "exit_code" in item and not is_test_execution(item)
     }
-    failures = unresolved_test_failures(evidence, same_tests=True) + [
+    failures = unresolved_test_failures(evidence, by_name=True) + [
         item for item in other_commands.values() if item["exit_code"] != 0
     ]
     if failures:
         return NOT_VERIFIED, (
             f"A command failed and was not seen passing later: {describe_evidence(failures[0])}."
         )
-    changes = [index for index, item in enumerate(evidence) if item.get("changed")]
-    if not changes:
+    if not any(item.get("changed") for item in evidence):
         return NOT_VERIFIED, "No file was changed."
-    if not any(_is_passed_test(item) for item in evidence[changes[-1] + 1:]):
+    if not _passed_after_last_change(evidence):
         return NOT_VERIFIED, "No test was seen passing after the last file change."
     if session_status != "completed":
         return NOT_VERIFIED, f"The session ended as {session_status}."
@@ -153,13 +185,28 @@ def verification_result(
 
 def describe_evidence(evidence: dict[str, Any]) -> str:
     """Describe one observed action on one line that is safe to show."""
-    action = safe_message(redact_command(str(
+    text = mask_action(
         evidence.get("normalized_action") or evidence.get("tool_action_type")
         or evidence.get("action_type") or "action"
-    )))
-    text = " ".join(f"{evidence.get('status') or 'UNKNOWN'} {action}".split())[:300]
-    text = "".join(char if char.isprintable() else "?" for char in text)
+    )
+    text = f"{evidence.get('status') or 'UNKNOWN'} {text}"
     return f"{text} (exit code {evidence['exit_code']})" if "exit_code" in evidence else text
+
+
+def mask_action(value: Any) -> str:
+    """Put an action on one printable line without its secrets."""
+    text = "".join(
+        char if char.isprintable() else " " if char.isspace() else "?" for char in str(value)
+    )
+    text = safe_message(redact_command(text))
+    for pattern in _SECRET_FORMS:
+        text = pattern.sub(r"\g<1>[REDACTED]", text)
+    return " ".join(text.split())[:300]
+
+
+def _passed_after_last_change(evidence: list[dict[str, Any]]) -> bool:
+    last = max((index for index, item in enumerate(evidence) if item.get("changed")), default=-1)
+    return any(_is_passed_test(item) for item in evidence[last + 1:])
 
 
 def _is_passed_test(evidence: dict[str, Any]) -> bool:
@@ -170,38 +217,6 @@ def _is_passed_test(evidence: dict[str, Any]) -> bool:
         evidence["policy_classification"] != "SAFE_PYTEST"
         or _nonnegative_int(evidence.get("tests_passed")) > 0
     )
-
-
-def _settles(passed: dict[str, Any], failed: dict[str, Any], same_tests: bool) -> bool:
-    if passed["policy_classification"] != failed["policy_classification"]:
-        return False
-    if passed["policy_classification"] != "SAFE_PYTEST":
-        return passed.get("argv") == failed.get("argv")
-    wanted, ran = _pytest_targets(failed), _pytest_targets(passed)
-    if same_tests:
-        needed = _nonnegative_int(failed.get("tests_passed")) + max(
-            1, _nonnegative_int(failed.get("tests_failed")),
-        )
-        return wanted == ran and _nonnegative_int(passed.get("tests_passed")) >= needed
-    if not wanted or not ran:
-        # A run without targets covers the repository tests but not the sandbox.
-        return not ran and not any(_includes((SAFE_EXECUTION_DIR, ""), item) for item in wanted)
-    return all(any(_includes(target, item) for target in ran) for item in wanted)
-
-
-def _pytest_targets(evidence: dict[str, Any]) -> set[tuple[str, str]]:
-    targets = set()
-    for item in evidence.get("argv", [])[3:]:
-        if not item.startswith("-"):
-            path, _, test = item.partition("::")
-            targets.add((os.path.normcase(os.path.normpath(path)), test))
-    return targets
-
-
-def _includes(target: tuple[str, str], item: tuple[str, str]) -> bool:
-    if target[0] == item[0]:
-        return not target[1] or f"{item[1]}::".startswith(f"{target[1]}::")
-    return not target[1] and item[0].startswith(target[0] + os.sep)
 
 
 def _finding(classification: str, claims: list[str]) -> dict[str, Any]:

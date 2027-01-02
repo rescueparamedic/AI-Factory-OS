@@ -5,8 +5,12 @@
 - `VERIFIED` says that a test passed after the last file change, not that the
   test covers the request. QA chooses the test, and a sandbox script that only
   prints text counts as one.
-- The label compares the number of passed tests, not their names. Skipping a
-  failed test while adding a new one to the same file is not noticed.
+- A test file or `conftest.py` runs inside the pytest process, so its code could
+  change the result report. Preventing that needs an isolated process.
+- A failed test that is renamed together with its class, or whose file is moved,
+  stays open, and the session ends as failed.
+- The saved evidence of a structured test action lists the name of every test
+  that ran, so a run over the whole repository makes that file larger.
 - When a file write needs approval, the writes listed after it are not run, also
   after the approval. The session records them as `NOT_RUN` and is not verified.
   Running them belongs with resuming approved commands. Structured actions differ:
@@ -24,7 +28,8 @@
   with `--json`.
 - `redact_command` does not mask a bare `sk-` key. A denied command that contains
   one is saved with it in the session and evidence files. The result views mask
-  it.
+  it there, but show the request text and the names of changed files unmasked, as
+  before.
 
 ## AFDE-6.24 Generated Code Execution Safety
 

@@ -13,9 +13,15 @@ Product Owner:
   existing limit of one revision by default.
 - The label is computed in one place from the ordered execution evidence. A
   worker claim can make the result worse, never better.
-- For the status, a failed test is settled when a later run that includes it
-  passes. For the label, the same run must pass with at least as many tests, so
-  that skipping the failed test is not enough.
+- A failed test is settled only when the same test passes later. Comparing the
+  commands and the number of passed tests was tried and rejected in review: a
+  skipped test could still be settled, and an honest repair could still fail.
+- A test that is gone while the rest of its module passes, as after a rename,
+  settles the status but not the label. A run that names no failed test, such as
+  a wrong file name or a timeout, also affects only the label once another test
+  passes after the last file change.
+- The pytest report is requested through the environment, so that the command
+  runs exactly as it was approved.
 - A denied action blocks the session even when another action needs approval.
   Asking first was rejected because the session could not be verified anyway.
 

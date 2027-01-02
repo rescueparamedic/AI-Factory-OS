@@ -7,7 +7,6 @@ import json
 from pathlib import Path
 from uuid import uuid4
 
-from approval_guardian.audit import redact_command
 from sprint_auto_runner import SprintAutoRunner
 
 from .approval_resume import RuntimeApprovalStore, action_fingerprint, request_from_record
@@ -25,7 +24,8 @@ from .errors import (
 from .event_stream import EventStream
 from .execution_truth import (
     apply_execution_truth_contract, describe_evidence, is_test_execution,
-    qa_failures, unresolved_test_failures, verification_result,
+    mask_action, qa_failures, record_repeated_tests, unresolved_test_failures,
+    verification_result,
 )
 from .message_bus import MessageBus
 from .models import RuntimeSession, WorkerResult, WorkerState
@@ -1104,11 +1104,16 @@ def _execute_proposals(executor, worker_id, output, root, approval_context=None,
                 evidence["verified_test_executions"].append(observed)
         evidence["execution_evidence"].extend(
             _not_run_evidence(item, "Structured actions replace the older request form.")
-            for item in _proposals(output, worker_id)
+            for key in _REQUEST_KEYS.values() for item in _requests(output, key)
         )
         return (evidence, *(waiting or (None, None)))
+    evidence["execution_evidence"].extend(
+        _not_run_evidence(item, "This worker cannot make this kind of request.")
+        for owner, key in _REQUEST_KEYS.items() if owner != worker_id
+        for item in _requests(output, key)
+    )
     if worker_id == "development_worker":
-        writes = _proposals(output, worker_id)
+        writes = _requests(output, _REQUEST_KEYS[worker_id])
         for index, item in enumerate(writes):
             if not isinstance(item, dict):
                 evidence["execution_evidence"].append(_not_run_evidence(item, "Malformed request."))
@@ -1130,7 +1135,7 @@ def _execute_proposals(executor, worker_id, output, root, approval_context=None,
             if observed.get("status") == "SUCCEEDED" and observed.get("changed"):
                 evidence["verified_changed_files"].append(observed["relative_path"])
     if worker_id == "qa_worker":
-        for item in _proposals(output, worker_id):
+        for item in _requests(output, _REQUEST_KEYS[worker_id]):
             if not isinstance(item, dict) or not isinstance(item.get("argv"), list):
                 evidence["execution_evidence"].append(_not_run_evidence(item, "Malformed request."))
                 continue
@@ -1142,11 +1147,13 @@ def _execute_proposals(executor, worker_id, output, root, approval_context=None,
     return evidence, None, None
 
 
-def _proposals(output, worker_id):
-    key = {
-        "development_worker": "proposed_file_writes", "qa_worker": "requested_test_executions",
-    }.get(worker_id)
-    value = output.get(key) if key else None
+_REQUEST_KEYS = {
+    "development_worker": "proposed_file_writes", "qa_worker": "requested_test_executions",
+}
+
+
+def _requests(output, key):
+    value = output.get(key) if isinstance(output, dict) else None
     return value if isinstance(value, list) else [] if value is None else [value]
 
 
@@ -1160,7 +1167,7 @@ def _not_run_evidence(item, reason):
         action = " ".join(map(str, argv)) if isinstance(argv, list) else str(argv)
     return {
         "status": "NOT_RUN", "policy_reason": reason,
-        "normalized_action": safe_message(redact_command(action)),
+        "normalized_action": mask_action(action),
     }
 
 
@@ -1656,6 +1663,9 @@ def _current_hash(root, relative_path):
 
 
 def _record_worker_truth(session, worker_id, output, evidence):
+    record_repeated_tests(
+        session.execution_verification.get("evidence", []), evidence["execution_evidence"],
+    )
     _merge_execution_evidence(session, evidence)
     normalized, findings = apply_execution_truth_contract(worker_id, output, {
         **evidence,
